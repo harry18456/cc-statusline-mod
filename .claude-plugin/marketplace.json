@@ -1,0 +1,14 @@
+{
+  "name": "cc-statusline-mod",
+  "owner": {
+    "name": "harry18456"
+  },
+  "description": "statusline-mod: one Claude Code status line for the terminal, the desktop app and VS Code.",
+  "plugins": [
+    {
+      "name": "statusline-mod",
+      "source": "./",
+      "description": "One status line for the terminal, the desktop app and VS Code, with a switch for each section."
+    }
+  ]
+}
