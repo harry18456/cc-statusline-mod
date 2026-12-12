@@ -3,272 +3,346 @@ import { expect, test } from 'claude-code/testing'
 import type { Snapshot } from '../types'
 import {
   EMPTY,
+  afterCompact,
+  afterLateKept,
+  afterLoad,
   bar,
-  chooseStatusLine,
+  baseName,
+  claudeWorktree,
+  cleanName,
   countdown,
   denominator,
-  dirLabel,
+  directoryDisplay,
   duration,
-  gauge,
+  executionMode,
+  fixed2,
+  foldersUp,
+  guiStyle,
   hitRate,
-  isWorktree,
-  limitLabel,
+  keptValue,
+  loadKind,
   modelName,
-  namesCommand,
-  pace,
+  paceArrow,
   parseTokens,
+  patchLines,
   percent,
+  pickModel,
+  plain,
+  rate,
   readSettings,
+  relativeInside,
   report,
+  resumeFrom,
+  resumeNote,
+  rows,
   sizeLabel,
-  sortLimits,
-  statusText,
-  terminalLines,
-} from './format.ts'
+  thinkingOn,
+  validBridgeId,
+  withUsage,
+} from './format'
 
 const NOW = Date.parse('2026-12-11T16:00:00.000Z')
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
 
-/** A session 14 minutes in, 62,358 tokens of context, 5h and 7d buckets, a dirty main branch. */
 const SNAP: Snapshot = {
   ...EMPTY,
   model: 'claude-opus-5-5',
-  effort: 'high',
+  effort: 'max',
   tokens: 62_358,
   window: 1_000_000,
   costUsd: 1.234,
   cacheHit: 39,
-  limits: [
-    { kind: 'seven_day', percentUsed: 83, resetsAt: '2026-12-12T04:00:00.000Z' },
-    { kind: 'five_hour', percentUsed: 20, resetsAt: '2026-12-11T18:30:00.000Z' },
-  ],
+  limits: [{ kind: 'seven_day', percentUsed: 83, resetsAt: new Date(NOW + 12 * HOUR).toISOString() }],
   branch: 'main',
   isDirty: true,
-  root: 'D:\\work\\app',
   cwd: 'D:\\work\\app\\src',
-  startedAt: NOW - 14 * 60_000 - 5_000,
+  projectDir: 'D:\\work\\app',
+  dirRoot: 'D:\\work\\app',
+  startedAt: NOW - 14 * 60_000,
   now: NOW,
 }
 
-const DEFAULTS = readSettings({})
-
-function plain(text: string): string {
-  return text.replace(/\u001b\[[0-9;]*m/g, '')
-}
-
-test('settings: defaults, overrides, and values outside the choices', async () => {
-  expect(DEFAULTS.terminalMode).toBe('auto')
-  expect(DEFAULTS.contextWindow).toBe('400k')
-  expect(DEFAULTS.besidePrompt).toBe(true)
-  expect(Object.values(DEFAULTS.sections).every(Boolean)).toBe(true)
-
-  const set = readSettings({ terminal_mode: 'both', context_window: 'model', show_cost: false, show_dir: 'false', beside_prompt: false })
-  expect(set.terminalMode).toBe('both')
-  expect(set.contextWindow).toBe('model')
-  expect(set.sections.cost).toBe(false)
-  expect(set.sections.dir).toBe(false)
-  expect(set.sections.git).toBe(true)
-  expect(set.besidePrompt).toBe(false)
-
-  const odd = readSettings({ terminal_mode: 'sideways', context_window: 123, show_model: 'maybe' })
-  expect(odd.terminalMode).toBe('auto')
-  expect(odd.contextWindow).toBe('400k')
-  expect(odd.sections.model).toBe(true)
+test('settings: every section shows by default; false or "false" hides one; an unknown window falls back to 400k', () => {
+  const d = readSettings({})
+  expect(Object.values(d.shown).every(Boolean)).toBe(true)
+  expect(Object.keys(d.shown)).toHaveLength(14)
+  expect(d.contextWindow).toBe('400k')
+  const s = readSettings({ show_cost: false, show_bridge: 'false', show_model: 'junk', context_window: '200k' })
+  expect(s.shown.cost).toBe(false)
+  expect(s.shown.bridge).toBe(false)
+  expect(s.shown.model).toBe(true)
+  expect(s.contextWindow).toBe('200k')
+  expect(readSettings({ context_window: '1m' }).contextWindow).toBe('400k')
 })
 
-test('token counts read with k and m suffixes', async () => {
-  expect(parseTokens('400000')).toBe(400_000)
-  expect(parseTokens('400k')).toBe(400_000)
-  expect(parseTokens(' 1M ')).toBe(1_000_000)
+test('context window: the variable, then autoCompactWindow, then the setting; each capped at the model window', () => {
+  expect(denominator('400k', 1_000_000, {})).toEqual({ tokens: 400_000, source: 'setting' })
+  expect(denominator('400k', 200_000, {})).toEqual({ tokens: 200_000, source: 'setting' })
+  expect(denominator('model', 1_000_000, {})).toEqual({ tokens: 1_000_000, source: 'model' })
+  expect(denominator('model', null, {})).toBe(null)
+  expect(denominator('400k', null, {})).toEqual({ tokens: 400_000, source: 'setting' })
+  expect(denominator('400k', 1_000_000, { settings: '300000' })).toEqual({ tokens: 300_000, source: 'settings' })
+  expect(denominator('400k', 1_000_000, { settings: 'auto' })).toEqual({ tokens: 400_000, source: 'setting' })
+  expect(denominator('400k', 1_000_000, { env: '250k', settings: '300000' })).toEqual({ tokens: 250_000, source: 'env' })
+  expect(denominator('200k', 1_000_000, { env: '2m' })).toEqual({ tokens: 1_000_000, source: 'env' })
   expect(parseTokens('1.5m')).toBe(1_500_000)
-  expect(parseTokens('0')).toBeNull()
-  expect(parseTokens('lots')).toBeNull()
-  expect(parseTokens('')).toBeNull()
-  expect(parseTokens(undefined)).toBeNull()
+  expect(parseTokens('0')).toBe(null)
+  expect(parseTokens('junk')).toBe(null)
+  expect(parseTokens(undefined)).toBe(null)
 })
 
-test('the denominator: the variable, then the setting, capped at the model window', async () => {
-  expect(denominator('400k', 1_000_000, undefined)).toEqual({ tokens: 400_000, source: 'setting' })
-  expect(denominator('400k', 200_000, undefined)).toEqual({ tokens: 200_000, source: 'setting' })
-  expect(denominator('200k', 1_000_000, undefined)).toEqual({ tokens: 200_000, source: 'setting' })
-  expect(denominator('model', 1_000_000, undefined)).toEqual({ tokens: 1_000_000, source: 'model' })
-  expect(denominator('400k', 1_000_000, '300000')).toEqual({ tokens: 300_000, source: 'env' })
-  expect(denominator('model', 1_000_000, '300k')).toEqual({ tokens: 300_000, source: 'env' })
-  expect(denominator('400k', 1_000_000, 'junk')).toEqual({ tokens: 400_000, source: 'setting' })
-  expect(denominator('400k', null, undefined)).toEqual({ tokens: 400_000, source: 'setting' })
-  expect(denominator('model', null, undefined)).toBeNull()
-})
-
-test('percent rounds as Claude Code does and stays within 0..100', async () => {
-  // 62,358 / 400k = 15.6 %: Claude Code's own status line showed 16 %.
+test('numbers: the percent rounds and stays in 0..100; the hit rate; thinking; two decimals as Go writes them', () => {
   expect(percent(62_358, { tokens: 400_000, source: 'setting' })).toBe(16)
-  // 65,275 / 1M = 6.53 %: the engine's used_percentage was 7.
-  expect(percent(65_275, { tokens: 1_000_000, source: 'model' })).toBe(7)
   expect(percent(500_000, { tokens: 400_000, source: 'setting' })).toBe(100)
-  expect(percent(null, { tokens: 400_000, source: 'setting' })).toBeNull()
-  expect(percent(10, null)).toBeNull()
+  expect(percent(1, null)).toBe(null)
+  expect(hitRate({ input_tokens: 10, cache_creation_input_tokens: 30, cache_read_input_tokens: 60 })).toBe(60)
+  expect(hitRate({ input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 })).toBe(null)
+  expect(thinkingOn(undefined, undefined)).toBe(true)
+  expect(thinkingOn(false, undefined)).toBe(false)
+  expect(thinkingOn(true, ' 0 ')).toBe(false)
+  expect(thinkingOn(true, '8000')).toBe(true)
+  expect(fixed2(0.125)).toBe('0.12')
+  expect(fixed2(0.625)).toBe('0.62')
+  expect(fixed2(0.375)).toBe('0.38')
+  expect(fixed2(1.234)).toBe('1.23')
+  expect(fixed2(12.5)).toBe('12.50')
+  expect(fixed2(0)).toBe('0.00')
 })
 
-test('sizes, bars and the cache hit rate', async () => {
-  expect(sizeLabel(400_000)).toBe('400k')
-  expect(sizeLabel(200_000)).toBe('200k')
-  expect(sizeLabel(1_000_000)).toBe('1M')
-  expect(sizeLabel(1_500_000)).toBe('1.5M')
-  expect(bar(16)).toBe('█░░░░░░░░░')
-  expect(bar(99)).toBe('█████████░')
-  expect(bar(0)).toBe('░░░░░░░░░░')
-  expect(bar(100)).toBe('██████████')
-  expect(bar(50, 5)).toBe('██░░░')
-  // The round-2 turn: 2 uncached + 37,966 written + 24,390 read = 39 % read from the cache.
-  expect(hitRate({ input_tokens: 2, cache_creation_input_tokens: 37_966, cache_read_input_tokens: 24_390 })).toBe(39)
-  expect(hitRate({ input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 })).toBeNull()
+test('lines: counted from the patch of an edit, or every line of a file Write created; a result without one counts nothing', () => {
+  // Claude Code's own counts, read live from the statusLine payload: 'a\nb\nc\n' is 3 lines, 'x\ny' is 2.
+  expect(patchLines({ type: 'create', filePath: 'n.txt', content: 'a\nb\nc\n', structuredPatch: [] })).toEqual({ added: 3, removed: 0 })
+  expect(patchLines({ type: 'create', filePath: 'n.txt', content: 'x\ny', structuredPatch: [] })).toEqual({ added: 2, removed: 0 })
+  expect(patchLines({ type: 'create', filePath: 'n.txt', content: '\n', structuredPatch: [] })).toEqual({ added: 1, removed: 0 })
+  expect(patchLines({ type: 'create', filePath: 'n.txt', content: 'a\r\nb', structuredPatch: [] })).toEqual({ added: 2, removed: 0 })
+  expect(patchLines({ type: 'create', filePath: 'n.txt', content: '', structuredPatch: [] })).toEqual({ added: 0, removed: 0 })
+  expect(patchLines({ type: 'update', filePath: 'n.txt', content: 'same', structuredPatch: [] })).toEqual({ added: 0, removed: 0 })
+  const edit = { structuredPatch: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 3, lines: [' a', '-b', '+B', '+c'] }] }
+  expect(patchLines(edit)).toEqual({ added: 2, removed: 1 })
+  expect(patchLines({ structuredPatch: [] })).toEqual({ added: 0, removed: 0 })
+  expect(patchLines({ stdout: 'x' })).toBe(null)
+  expect(patchLines(null)).toBe(null)
+  expect(patchLines({ structuredPatch: [{ lines: [42, '+ok'] }] })).toEqual({ added: 1, removed: 0 })
 })
 
-test('durations and countdowns', async () => {
-  expect(duration(999)).toBeNull()
-  expect(duration(1_000)).toBe('1s')
-  expect(duration(59_999)).toBe('59s')
-  expect(duration(60_000)).toBe('1m')
-  expect(duration(3_600_000)).toBe('1h0m')
-  expect(duration(5_000_000)).toBe('1h23m')
-  expect(countdown('2026-12-11T18:30:00.000Z', NOW)).toBe('2h 30m')
-  expect(countdown('2026-12-14T19:00:00.000Z', NOW)).toBe('3d 3h')
-  expect(countdown('2026-12-11T16:05:30.000Z', NOW)).toBe('5m')
-  expect(countdown('2026-12-11T15:00:00.000Z', NOW)).toBe('now')
-  expect(countdown(undefined, NOW)).toBeNull()
-  expect(countdown('soon', NOW)).toBeNull()
+test('runs: the bar, the effort, the window size and the duration', () => {
+  expect(plain(bar(16))).toBe('█░░░░░░░░░')
+  expect(plain(bar(100))).toBe('██████████')
+  expect(plain(bar(-5))).toBe('░░░░░░░░░░')
+  expect(bar(16)[0]?.sgr).toBe('38;2;46;204;113')
+  expect(plain(executionMode('max', true, false))).toBe('⚙ max T')
+  expect(plain(executionMode('high', false, true))).toBe('⚙ high F')
+  expect(executionMode('auto', true, false)).toEqual([])
+  expect(executionMode('constructor', true, false)).toEqual([])
+  expect(executionMode(null, true, false)).toEqual([])
+  expect(plain(sizeLabel(1_000_000, false))).toBe(' 1M')
+  expect(sizeLabel(1_000_000, true)[1]?.sgr).toBe('31')
+  expect(plain(sizeLabel(200_000, true))).toBe(' 200k')
+  expect(sizeLabel(128_000, false)).toEqual([])
+  expect(sizeLabel(null, false)).toEqual([])
+  expect(duration(283_000)).toBe('4m43s')
+  expect(duration(3_600_000)).toBe('60m0s')
+  expect(duration(999)).toBe('')
+  expect(duration(0)).toBe('')
+  expect(duration(Number.NaN)).toBe('')
 })
 
-test('the 7-day pace compares use with an even pace, day by day', async () => {
-  const reset = (hoursLeft: number) => new Date(NOW + hoursLeft * 3_600_000).toISOString()
-  // 12 h left: day 7 of 7 expects 100 %.
-  expect(pace({ kind: 'seven_day', percentUsed: 83, resetsAt: reset(12) }, NOW)).toEqual({ dir: 'under', points: 17 })
-  // 5.5 days left: day 2 expects 28.57 %.
-  expect(pace({ kind: 'seven_day', percentUsed: 40, resetsAt: reset(132) }, NOW)).toEqual({ dir: 'over', points: 11 })
-  // Under one point of deviation still shows as 1.
-  expect(pace({ kind: 'seven_day', percentUsed: 28.5, resetsAt: reset(132) }, NOW)).toEqual({ dir: 'under', points: 1 })
-  expect(pace({ kind: 'five_hour', percentUsed: 50, resetsAt: reset(2) }, NOW)).toBeNull()
-  expect(pace({ kind: 'seven_day', percentUsed: 50 }, NOW)).toBeNull()
-  expect(pace({ kind: 'seven_day', percentUsed: 50, resetsAt: reset(-1) }, NOW)).toBeNull()
-  expect(pace({ kind: 'seven_day', percentUsed: 50, resetsAt: reset(24 * 8) }, NOW)).toBeNull()
+test('limits: the countdown, the 7-day pace, and the use in red from 80 %', () => {
+  expect(countdown(NOW + 5 * HOUR + 2 * 60_000 + 30_000, NOW)).toBe('(5h 2m)')
+  expect(countdown(NOW + 2 * DAY + 3 * HOUR, NOW)).toBe('(2d 3h)')
+  expect(countdown(NOW + 59_000, NOW)).toBe('(0m)')
+  expect(countdown(NOW - 1, NOW)).toBe('(now)')
+  expect(countdown(null, NOW)).toBe('')
+  // Six days and 23 hours left: day 1 expects 14.3 %, so 30 % runs 16 points ahead.
+  expect(plain(paceArrow(30, NOW + 6 * DAY + 23 * HOUR, NOW))).toBe('▲16%')
+  expect(plain(paceArrow(85, NOW + 5 * HOUR, NOW))).toBe('▼15%')
+  expect(plain(paceArrow(100, NOW + HOUR, NOW))).toBe('≈')
+  expect(plain(paceArrow(99.9, NOW + HOUR, NOW))).toBe('▼1%')
+  expect(paceArrow(50, NOW - 1_000, NOW)).toEqual([])
+  expect(plain(rate('7d', { kind: 'seven_day', percentUsed: 85, resetsAt: new Date(NOW + 5 * HOUR + 150_000).toISOString() }, NOW))).toBe('7d:85% ▼15% (5h 2m)')
+  expect(plain(rate('5h', { kind: 'five_hour', percentUsed: 12.4 }, NOW))).toBe('5h:12%')
+  expect(rate('5h', { kind: 'five_hour', percentUsed: 80 }, NOW)[0]?.sgr).toBe('31')
+  expect(rate('5h', undefined, NOW)).toEqual([])
 })
 
-test('limit labels and their order', async () => {
-  expect(limitLabel('five_hour')).toBe('5h')
-  expect(limitLabel('seven_day')).toBe('7d')
-  expect(limitLabel('seven_day_opus')).toBe('7d opus')
-  expect(limitLabel('monthly_extra')).toBe('monthly extra')
-  const kinds = sortLimits([{ kind: 'seven_day_opus', percentUsed: 1 }, { kind: 'seven_day', percentUsed: 1 }, { kind: 'five_hour', percentUsed: 1 }]).map(l => l.kind)
-  expect(kinds).toEqual(['five_hour', 'seven_day', 'seven_day_opus'])
-})
-
-test('model ids become short names; other names stay as given', async () => {
+test('paths: names, the folder section, and the folders searched for .git', () => {
+  expect(baseName('D:\\work\\app\\')).toBe('app')
+  expect(baseName('/home/me/app')).toBe('app')
+  expect(baseName('D:\\')).toBe('\\')
+  expect(baseName('/')).toBe('/')
+  expect(relativeInside('D:\\work\\app', 'd:/work/app/src/ui')).toBe('src/ui')
+  expect(relativeInside('D:\\work\\app', 'D:\\work\\app')).toBe('')
+  expect(relativeInside('D:\\work\\app', 'D:\\work\\apple')).toBe(null)
+  expect(relativeInside('/home/me', '/home/Me/x')).toBe(null)
+  expect(foldersUp('D:\\work\\app')).toEqual(['D:/work/app', 'D:/work', 'D:/'])
+  expect(foldersUp('/home/me')).toEqual(['/home/me', '/home', '/'])
+  // A network share: the walk stops at the share, as Go's filepath.Dir does.
+  expect(foldersUp('\\\\srv\\share\\repo\\src')).toEqual(['//srv/share/repo/src', '//srv/share/repo', '//srv/share'])
+  expect(baseName('\\\\srv\\share\\repo')).toBe('repo')
+  expect(baseName('\\\\srv\\share\\')).toBe('\\')
+  expect(relativeInside('\\\\srv\\share\\repo', '//srv/share/repo/src')).toBe('src')
+  expect(directoryDisplay('\\\\srv\\share\\repo\\src', '\\\\srv\\share\\repo')).toBe('repo/src')
+  expect(directoryDisplay('D:\\work\\app\\src', 'D:\\work\\app')).toBe('app/src')
+  expect(directoryDisplay('D:\\work\\app', 'D:\\work\\app')).toBe('app')
+  expect(directoryDisplay('D:\\other\\x', 'D:\\work\\app')).toBe('x')
+  expect(directoryDisplay('D:\\work\\app\\src', null)).toBe('src')
+  expect(directoryDisplay(null, null)).toBe('.')
+  expect(claudeWorktree('D:\\repo\\.claude\\worktrees\\feat-x')).toBe('feat-x')
+  expect(claudeWorktree('D:\\repo\\.claude\\worktrees\\feat-x\\src')).toBe('feat-x')
+  expect(claudeWorktree('D:\\repo-feat')).toBe(null)
   expect(modelName('claude-opus-5-5')).toBe('Opus 5.5')
-  expect(modelName('claude-opus-5-5[1m]')).toBe('Opus 5.5')
-  expect(modelName('claude-sonnet-4-5-20250929')).toBe('Sonnet 4.5')
-  expect(modelName('claude-opus-4-20250514')).toBe('Opus 4')
-  expect(modelName('claude-3-5-sonnet-20241022')).toBe('Sonnet 3.5')
-  expect(modelName('us.anthropic.claude-haiku-5-5-v1:0')).toBe('Haiku 5.5')
-  expect(modelName('Opus 5.5')).toBe('Opus 5.5')
-  expect(modelName('my-model[1m]')).toBe('my-model')
-  expect(modelName('')).toBeNull()
-  expect(modelName(null)).toBeNull()
+  expect(modelName('claude-sonnet-5-5[1m]')).toBe('Sonnet 5.5 (1M context)')
+  expect(modelName('claude-opus-4-8[1m]')).toBe('Opus 4.8 (1M context)')
+  expect(pickModel('claude-opus-4-8[1m]', 'claude-opus-4-8')).toBe('claude-opus-4-8[1m]')
+  expect(pickModel('opus[1m]', 'claude-opus-4-8')).toBe('claude-opus-4-8[1m]')
+  expect(pickModel('default', 'claude-sonnet-5-5')).toBe('claude-sonnet-5-5')
+  expect(pickModel('claude-opus-5-5', null)).toBe('claude-opus-5-5')
+  expect(pickModel(null, null)).toBe(null)
+  expect(modelName('claude-3-5-haiku-20241022')).toBe('Haiku 3.5')
+  expect(modelName('my-gateway-model')).toBe('my-gateway-model')
 })
 
-test('folders: the project name, then the path below it, whatever the drive letter case', async () => {
-  expect(dirLabel('D:\\work\\app', 'd:\\work\\app\\src\\ui')).toBe('app/src/ui')
-  expect(dirLabel('D:\\work\\app', 'D:\\work\\app')).toBe('app')
-  expect(dirLabel('D:\\work\\app', 'D:\\other\\place')).toBe('place')
-  expect(dirLabel('/home/me/app', '/home/me/app/lib')).toBe('app/lib')
-  // A filesystem or drive root has no folder name: the whole path shows.
-  expect(dirLabel('/', '/')).toBe('/')
-  expect(dirLabel('/', '/tmp')).toBe('/tmp')
-  expect(dirLabel('D:\\', 'D:\\work')).toBe('D:/work')
-  expect(dirLabel('/home/me/app', '/home/me/application')).toBe('application')
-  expect(dirLabel(null, '/tmp/x')).toBe('x')
-  expect(dirLabel(null, null)).toBeNull()
-  expect(isWorktree('D:\\work\\app-wt', 'D:\\work\\app')).toBe('app-wt')
-  expect(isWorktree('D:\\work\\app', 'd:/work/app')).toBeNull()
-  expect(isWorktree('/x/app', null)).toBeNull()
+test('the session name and its Remote Control id are cleaned as the command cleans them', () => {
+  expect(cleanName('  edge\tname\u200b ')).toBe('edgename')
+  expect(cleanName('圖片附件')).toBe('圖片附件')
+  expect(cleanName(42)).toBe('')
+  expect(validBridgeId('session_01T2adNAVs6Q')).toBe(true)
+  expect(validBridgeId('bad id!')).toBe(false)
+  expect(validBridgeId('x'.repeat(129))).toBe(false)
+  expect(validBridgeId(undefined)).toBe(false)
 })
 
-test('the terminal rows, colored, in the order the statusline command uses', async () => {
-  const rows = terminalLines(SNAP, DEFAULTS, undefined)
-  expect(rows.length).toBe(2)
-  expect(rows[0]).toContain('\u001b[')
-  expect(plain(rows[0] ?? '')).toBe('◆ Opus 5.5 ⚙ high │ █░░░░░░░░░ 16% 400k │ $1.23 ⚡39% │ 14m │ 5h:20% (2h 30m) 7d:83% ▼17% (12h 0m)')
-  expect(plain(rows[1] ?? '')).toBe('⎇ main* │ app/src')
+test('rows: before the first reply the bar reads 0 %, and cost reads $0.00', () => {
+  const [one, two] = rows({ ...EMPTY, model: 'claude-opus-5-5', effort: 'xhigh', window: 1_000_000, cwd: 'D:\\work\\app', now: NOW, startedAt: NOW }, readSettings({}), {})
+  expect(plain(one)).toBe('◆ Opus 5.5 ⚙ xhigh T │ ░░░░░░░░░░ 0% 1M │ $0.00')
+  expect(plain(two)).toBe('app')
 })
 
-test('a section turned off leaves its row, or the whole row, out', async () => {
-  const set = readSettings({ show_cost: false, show_limits: false, show_git: false, show_dir: false })
-  const rows = terminalLines(SNAP, set, undefined).map(plain)
-  expect(rows).toEqual(['◆ Opus 5.5 ⚙ high │ █░░░░░░░░░ 16% 400k │ 14m'])
-  const none = readSettings({ show_model: false, show_context: false, show_cost: false, show_time: false, show_limits: false, show_git: false, show_dir: false })
-  expect(terminalLines(SNAP, none, undefined)).toEqual([])
-  expect(statusText(SNAP, none, undefined, 'full')).toBe('')
+test('rows: every section hidden leaves two empty rows', () => {
+  const off: Record<string, unknown> = {}
+  for (const key of Object.keys(readSettings({}).shown)) off[`show_${key}`] = false
+  const [one, two] = rows(SNAP, readSettings(off), {})
+  expect(one).toEqual([])
+  expect(two).toEqual([])
 })
 
-test('before the first reply: no context, no effort, no cache rate', async () => {
-  const fresh: Snapshot = { ...EMPTY, model: 'claude-opus-5-5', costUsd: 0, root: '/w/app', cwd: '/w/app', startedAt: NOW, now: NOW }
-  expect(terminalLines(fresh, DEFAULTS, undefined).map(plain)).toEqual(['◆ Opus 5.5 │ $0.00', 'app'])
-  // The desktop app's short line leaves a zero cost out.
-  expect(statusText(fresh, DEFAULTS, undefined, 'compact')).toBe('Opus 5.5 · app')
+test('the colors the desktop app and VS Code draw', () => {
+  expect(guiStyle('36')).toEqual({ color: 'cyan' })
+  expect(guiStyle('90')).toEqual({ dimColor: true })
+  expect(guiStyle('1;31')).toEqual({ color: 'red', weight: 'bold' })
+  expect(guiStyle('38;2;114;102;234')).toEqual({ color: '#7266ea' })
+  expect(guiStyle(undefined)).toEqual({})
+  expect(guiStyle('7')).toEqual({})
 })
 
-test('one-line status: short for the desktop app, fuller for VS Code', async () => {
-  expect(statusText(SNAP, DEFAULTS, undefined, 'compact')).toBe('Opus 5.5 high · ctx 16% · $1.23 · 5h 20% 7d 83% ▼17% · ⎇ main* · 14m · app/src')
-  expect(statusText(SNAP, DEFAULTS, undefined, 'full')).toBe(
-    '◆ Opus 5.5 ⚙ high · █░░░░░░░░░ 16% 400k · $1.23 ⚡39% · 5h:20% (2h 30m) 7d:83% ▼17% (12h 0m) · ⎇ main* · 14m · app/src',
-  )
-  // The most useful part fits in the 40 characters the desktop app keeps when crowded.
-  expect(statusText(SNAP, DEFAULTS, undefined, 'compact').slice(0, 40)).toContain('ctx 16%')
+test('/statusline-mod: the rows, then where the values come from', () => {
+  const text = report(SNAP, readSettings({ show_bridge: false }), { settings: 'auto' }, { git: 'main', session: 'demo', effort: 'max, from the latest reply', thinking: 'on', time: 'counted from the session start' })
+  expect(text).toContain('◆ Opus 5.5 ⚙ max T │ █░░░░░░░░░ 16% 1M │ $1.23 ⚡39% │ 14m0s │ 7d:83%')
+  expect(text).toContain('⎇ main* │ app/src')
+  expect(text).toContain("62,358 tokens, measured against 400,000 tokens, from this mod's context_window setting (400k), as autoCompactWindow is auto")
+  expect(text).toContain('Fast mode (F): never shown')
+  expect(text).toContain('Time: counted from the session start.')
+  expect(text).toContain('Hidden sections: bridge.')
 })
 
-test('the context window setting and the variable change the percent', async () => {
-  expect(statusText(SNAP, readSettings({ context_window: 'model' }), undefined, 'compact')).toContain('ctx 6%')
-  expect(statusText(SNAP, readSettings({ context_window: '200k' }), undefined, 'compact')).toContain('ctx 31%')
-  expect(statusText(SNAP, DEFAULTS, '100000', 'compact')).toContain('ctx 62%')
-  const full = { ...SNAP, tokens: 380_000 }
-  expect(plain(terminalLines(full, DEFAULTS, undefined)[0] ?? '')).toContain('95% ⚠ 400k')
+test('load kinds: { id } resumes, { messages: [] } or neither clears, { messages } branches, both rewind', () => {
+  expect(loadKind({ id: 'a' })).toBe('resume')
+  expect(loadKind({ messages: [] })).toBe('clear')
+  expect(loadKind({})).toBe('clear')
+  expect(loadKind({ messages: [{ role: 'user' }] })).toBe('branch')
+  expect(loadKind({ id: 'a', messages: [{ role: 'user' }] })).toBe('rewind')
 })
 
-test('the desktop gauge', async () => {
-  expect(gauge(SNAP, DEFAULTS, undefined)).toEqual({ text: '░░░░░ 16%', color: '#22c55e' })
-  expect(gauge({ ...SNAP, tokens: 300_000 }, DEFAULTS, undefined)).toEqual({ text: '███░░ 75%', color: '#eab308' })
-  expect(gauge({ ...SNAP, tokens: null }, DEFAULTS, undefined)).toBeNull()
+test('after a load: /clear starts over; a resume goes on where Claude Code restores; /branch starts the counts over and keeps the last request; a rewind keeps the counts', () => {
+  const s: Snapshot = { ...SNAP, linesAdded: 7, linesRemoved: 2, cacheHit: 60, startedAt: NOW - 300_000 }
+  // The engine's start 5 seconds ago is the /clear's own: the time counts from it, not from now.
+  const cleared = afterLoad(s, 'clear', { startedAt: NOW - 5_000, context: { window: 1_000_000 } }, NOW, null, s)
+  expect([cleared.startedAt, cleared.linesAdded, cleared.linesRemoved, cleared.cacheHit, cleared.tokens]).toEqual([NOW - 5_000, 0, 0, null, null])
+  // Resumed a day later: the engine names the first launch; the time goes on from the kept duration.
+  const usage = { startedAt: NOW - DAY, context: { tokens: 90_000, window: 200_000 }, cost: { usd: 2.5 } }
+  const resumed = afterLoad(s, 'resume', usage, NOW, { added: 3, removed: 1, elapsedMs: 120_000 }, s)
+  expect([resumed.startedAt, resumed.linesAdded, resumed.linesRemoved, resumed.cacheHit, resumed.tokens, resumed.window, resumed.costUsd]).toEqual([
+    NOW - 120_000,
+    3,
+    1,
+    null,
+    90_000,
+    200_000,
+    2.5,
+  ])
+  // /branch, as Claude Code counts it: the time from the branch, no lines, a cost of 0; the context and the cache hit stay.
+  const branchUsage = { startedAt: NOW - 1_000, context: { window: 1_000_000 }, cost: { usd: 0 } }
+  for (const from of [s, { ...EMPTY }]) {
+    const branched = afterLoad(from, 'branch', branchUsage, NOW, null, s)
+    expect([branched.startedAt, branched.linesAdded, branched.linesRemoved, branched.cacheHit, branched.tokens, branched.costUsd]).toEqual([NOW - 1_000, 0, 0, 60, 62_358, 0])
+  }
+  // A rewind keeps the time and the lines, also where the conversation starts from an empty snapshot.
+  for (const from of [s, { ...EMPTY }]) {
+    const same = afterLoad(from, 'rewind', null, NOW, null, s)
+    expect([same.startedAt, same.linesAdded, same.linesRemoved, same.cacheHit]).toEqual([NOW - 300_000, 7, 2, 60])
+  }
 })
 
-test('the terminal: which rows each mode keeps', async () => {
-  const mine = 'MOD'
-  // auto: the command's output when the settings name a command, else the mod's rows.
-  expect(chooseStatusLine('auto', 'CMD', true, false, mine)).toEqual({ kind: 'pass' })
-  expect(chooseStatusLine('auto', null, true, false, mine)).toEqual({ kind: 'pass' })
-  expect(chooseStatusLine('auto', null, false, false, mine)).toEqual({ kind: 'text', text: 'MOD' })
-  // Not known whether a command is set: output seen, or a managed command, counts as one.
-  expect(chooseStatusLine('auto', 'CMD', null, false, mine)).toEqual({ kind: 'pass' })
-  expect(chooseStatusLine('auto', null, null, true, mine)).toEqual({ kind: 'pass' })
-  expect(chooseStatusLine('auto', null, null, false, mine)).toEqual({ kind: 'text', text: 'MOD' })
-  expect(chooseStatusLine('mod', 'CMD', true, false, mine)).toEqual({ kind: 'text', text: 'MOD' })
-  expect(chooseStatusLine('command', null, false, false, mine)).toEqual({ kind: 'pass' })
-  expect(chooseStatusLine('both', 'CMD\n', true, false, mine)).toEqual({ kind: 'text', text: 'CMD\nMOD' })
-  expect(chooseStatusLine('both', null, true, false, mine)).toEqual({ kind: 'text', text: 'MOD' })
-  expect(chooseStatusLine('both', 'CMD', true, false, '')).toEqual({ kind: 'text', text: 'CMD' })
-  expect(chooseStatusLine('mod', 'CMD', true, false, '')).toEqual({ kind: 'text', text: null })
+test('a kept value that comes back late replaces only a start that was a guess', () => {
+  const kept = { added: 4, removed: 1, elapsedMs: 90_000 }
+  const usage = { startedAt: NOW - DAY, cost: { usd: 0.3 } }
+  const guess: Snapshot = { ...SNAP, startedAt: NOW - 2_000, linesAdded: 0, linesRemoved: 0, isStartGuess: true }
+  expect(afterLateKept(guess, usage, kept, NOW)).toMatchObject({ startedAt: NOW - 90_000, linesAdded: 4, linesRemoved: 1, isStartGuess: false })
+  // A start the kept value or a fresh start decided, or one not decided yet, stays.
+  const known: Snapshot = { ...SNAP, startedAt: NOW - 2_000 }
+  expect(afterLateKept(known, usage, kept, NOW)).toBe(known)
+  const unset: Snapshot = { ...SNAP, startedAt: null, isStartGuess: true }
+  expect(afterLateKept(unset, usage, kept, NOW)).toBe(unset)
 })
 
-test('a statusLine setting names a command only with a command string', async () => {
-  expect(namesCommand({ type: 'command', command: 'statusline.exe' })).toBe(true)
-  expect(namesCommand({ type: 'command', command: '  ' })).toBe(false)
-  expect(namesCommand({ type: 'command' })).toBe(false)
-  expect(namesCommand(undefined)).toBe(false)
-  expect(namesCommand('statusline.exe')).toBe(false)
+test('a resume takes the kept counts and duration only where Claude Code restored its own (a cost above 0); else they start over', () => {
+  const kept = { added: 3, removed: 1, elapsedMs: 120_000 }
+  const old = NOW - DAY
+  expect(resumeFrom({ startedAt: old, cost: { usd: 0.3 } }, kept, NOW)).toEqual({ startedAt: NOW - 120_000, linesAdded: 3, linesRemoved: 1, isStartGuess: false })
+  expect(resumeNote({ startedAt: old, cost: { usd: 0.3 } }, kept, NOW)).toContain('went on from the 2m0s the conversation kept')
+  // Claude Code brought nothing back (a cost of 0): its counts start over, and so do these.
+  expect(resumeFrom({ startedAt: old, cost: { usd: 0 } }, kept, NOW)).toEqual({ startedAt: NOW, linesAdded: 0, linesRemoved: 0, isStartGuess: false })
+  expect(resumeNote({ startedAt: old, cost: { usd: 0 } }, kept, NOW)).toContain('started over at the resume')
+  // Nothing kept: a fresh start counts from the engine's start; a resumed one from now, a guess a late kept value replaces.
+  expect(resumeFrom({ startedAt: NOW - 2_000 }, null, NOW)).toEqual({ startedAt: NOW - 2_000, linesAdded: 0, linesRemoved: 0, isStartGuess: false })
+  expect(resumeNote({ startedAt: NOW - 2_000 }, null, NOW)).toBe('counted from the session start')
+  expect(resumeFrom({ startedAt: old, cost: { usd: 0.3 } }, null, NOW)).toEqual({ startedAt: NOW, linesAdded: 0, linesRemoved: 0, isStartGuess: true })
+  expect(resumeNote({ startedAt: old, cost: { usd: 0.3 } }, null, NOW)).toContain('kept no duration')
+  expect(resumeFrom(null, kept, NOW)).toEqual({ startedAt: NOW, linesAdded: 0, linesRemoved: 0, isStartGuess: false })
 })
 
-test('/statusline-mod explains the denominator and the settings', async () => {
-  const text = report(SNAP, readSettings({ show_dir: false }), undefined, true)
-  expect(text).toContain('Context: 62,358 tokens, measured against 400k, from the context_window setting (400k); the model\'s window is 1M.')
-  expect(text).toContain('Terminal: auto (statusLine command: set).')
-  expect(text).toContain('Hidden sections: dir.')
-  expect(report(SNAP, DEFAULTS, '300000', null)).toContain('measured against 300k, from CLAUDE_CODE_AUTO_COMPACT_WINDOW')
-  expect(report(EMPTY, DEFAULTS, undefined, null)).toContain('Context: no response yet')
+test('after a compaction: no request tokens and no cache hit until the next request; the cost read again', () => {
+  const s: Snapshot = { ...SNAP, tokens: 63_393, cacheHit: 99, costUsd: 0.37 }
+  const after = afterCompact(s, { cost: { usd: 0.43 } })
+  expect([after.tokens, after.cacheHit, after.costUsd]).toEqual([0, null, 0.43])
+  expect(afterCompact(s, null).costUsd).toBe(0.37)
+})
+
+test('the engine figures read again: the cost always; the window and limits stay when the engine has none; tokens fill a gap; the time only from a fresh start', () => {
+  const s: Snapshot = { ...SNAP, startedAt: NOW - 60_000, window: 1_000_000, tokens: 50_000, costUsd: 0.4, limits: [{ kind: 'seven_day', percentUsed: 86 }] }
+  const again = withUsage(s, { startedAt: NOW - 5_000, context: { window: 200_000, tokens: 9 }, cost: { usd: 0.5 }, rateLimits: [] }, NOW)
+  expect([again.startedAt, again.window, again.tokens, again.costUsd, again.limits]).toEqual([NOW - 60_000, 200_000, 50_000, 0.5, [{ kind: 'seven_day', percentUsed: 86 }]])
+  // After /clear the snapshot is empty: the engine counts from the clear and names the window and the limits.
+  const limits = [{ kind: 'seven_day', percentUsed: 86 }]
+  const cleared = withUsage({ ...EMPTY }, { startedAt: NOW - 5_000, context: { window: 1_000_000 }, cost: { usd: 0 }, rateLimits: limits }, NOW)
+  expect([cleared.startedAt, cleared.window, cleared.tokens, cleared.costUsd, cleared.limits]).toEqual([NOW - 5_000, 1_000_000, null, 0, limits])
+  // A resumed process: the engine names the first launch, and the start decides the time.
+  expect(withUsage({ ...EMPTY }, { startedAt: NOW - DAY }, NOW).startedAt).toBeNull()
+  expect(withUsage({ ...EMPTY }, null, NOW).startedAt).toBeNull()
+})
+
+test('a kept value: three whole counts or nothing', () => {
+  expect(keptValue({ added: 2, removed: 0, elapsedMs: 5_000 })).toEqual({ added: 2, removed: 0, elapsedMs: 5_000 })
+  const bad = [
+    undefined,
+    null,
+    'x',
+    { added: 2, removed: 0 },
+    { added: -1, removed: 0, elapsedMs: 0 },
+    { added: 1.5, removed: 0, elapsedMs: 0 },
+    { added: '2', removed: 0, elapsedMs: 0 },
+    { added: 1, removed: 0, elapsedMs: -5 },
+  ]
+  for (const value of bad) expect(keptValue(value)).toBeNull()
 })

@@ -1,46 +1,147 @@
 # statusline-mod
 
-讓 Claude Code 的每個介面都有同一條狀態列。這是一個 mod（hooks 模組），能畫在 `statusLine` 指令畫不到的地方：
-
-- **終端**：提示列下方兩列彩色字，可以單獨顯示，也可以接在你自己的 `statusLine` 指令下面。
-- **Desktop app**：提示列下方一行狀態，旁邊再加一個小的 context 量表。
-- **VS Code**：同一行狀態，完整顯示在輸入框上方。
-
-每一段都有自己的開關，在 `/config` 設定。
+Claude Code 只在終端執行 `statusLine` 指令。這個 mod 把 claude-code-statusline 指令的兩列，畫在 Desktop app 和 VS Code 的提示列上方。終端裡它什麼都不畫，你的 `statusLine` 指令照舊。
 
 [English](README.md)
 
-## 長什麼樣子
+## 使用前後
 
-終端（`terminal_mode: mod`）：
+| 介面 | 沒有 mod | 有 mod |
+| --- | --- | --- |
+| 終端 | 你的 `statusLine` 指令的兩列 | 一樣。mod 在這裡不畫；`/statusline-mod` 會印出它在其他介面畫的兩列 |
+| Desktop app（Code 分頁） | 提示列上方什麼都沒有 | 提示列上方兩列 |
+| VS Code（Claude Code 面板） | 輸入框上方什麼都沒有 | 輸入框上方兩列，上面有 VS Code 自己加的標題「From the statusline-mod plugin」 |
+
+終端（有沒有 mod 都一樣）。上面是 `/statusline-mod`，下面是指令的兩列：
 
 ![終端](docs/terminal.png)
 
-終端保留你原本的 statusline 指令（`terminal_mode: both`；前兩列是指令的輸出）：
+Desktop app，沒有 mod 與有 mod：
 
-![終端，both](docs/terminal-both.png)
+![Desktop app 沒有 mod](docs/desktop-before.png)
+![Desktop app 有 mod](docs/desktop-after.png)
 
-Desktop app（狀態列擠的時候只剩約 40 字元，所以最重要的放前面；量表在同一列的最右邊，`█░░░░ 23%`）：
+VS Code，沒有 mod 與有 mod：
 
-![Desktop app](docs/desktop.png)
+![VS Code 沒有 mod](docs/vscode-before.png)
+![VS Code 有 mod](docs/vscode-after.png)
 
-VS Code：
+每張圖都是同一個資料夾的新 session，送出同一句一個字的提示。各介面送出的系統提示不同，所以數字不一樣。
 
-![VS Code](docs/vscode.png)
+## 數值與指令一致
 
-## 每一段顯示什麼
+用兩種方式和指令比對：
 
-| 段 | 終端與 VS Code | Desktop app |
+1. **測試**：`tools/parity-fixtures.py` 拿 7 份 payload 執行真正的指令。測試逐段比對 mod 的兩列和指令的輸出，文字和顏色都比。
+2. **實測**：Claude Code 2.1.346 的終端 session，每一步都把指令的兩列和 `/statusline-mod` 並排比：
+
+| 步驟 | 結果 |
+| --- | --- |
+| session 開始 | 相同 |
+| 新建檔案和編輯 | 行數相同：`a`、`b`、`c` 結尾有換行是 `+3`；`x`、`y` 結尾沒換行是 `+2`；一次編輯 `+2/-1` |
+| `/compact` | 相同：`0%`、沒有 `⚡`、費用含摘要那次請求 |
+| `/clear` | 相同：`$0.00`、沒有行數。session 名稱在下一則提示後才改，兩邊一樣 |
+| 離開，等 3 分鐘再 resume | 行數、費用、時間都相同：兩邊都從離開時的時間（`1m28s`）接著算，關閉的 3 分鐘不算。第一次回覆之前，指令的 % 改用模型的完整視窗計算（`6%`，不是 `16%`），顯示存檔中最後一次回覆的快取命中，也不顯示方案用量；mod 顯示 `16%`、沒有 `⚡`、有方案用量 |
+| resume 後第一次回覆 | 相同 |
+| resume 較舊的 session（不是最近那個） | 相同：`$0.37`、`+3/-0`，時間從那個 session 自己結束時的值接著算 |
+| 先 `/clear`，再在 session 裡 `/resume` | 相同：每段對話都從自己的時間接著算（`0m49s`，然後 `0m37s`） |
+| `/branch` | 相同：`$0.00`、最近一次請求的 `⚡`、沒有行數；時間重新計算 |
+
+Desktop app 和 VS Code 不執行指令。所以在這兩個介面，mod 的時間是和 Claude Code 在 session 結束時保存的時間比對，也就是 resume 後指令會顯示的時間。Claude Code 版本是 app 內建的 2.1.345：
+
+| 步驟 | 結果 |
+| --- | --- |
+| Desktop app：封存 session，17 分鐘後取消封存 | 時間從結束時接著算：mod 保存 `3m21s`，Claude Code 是 `3m20s`。那 17 分鐘不算 |
+| Desktop app：分叉執行中的 session | 分叉從這個 session 上次結束時開始算，和 Claude Code 的數字一樣：`6m58s` 對 `6m56s` |
+| VS Code：關掉視窗，2 分鐘後再開同一個資料夾 | VS Code 會立刻 resume 這段對話。時間從關窗時的 `1m6s` 接著算，和 Claude Code 一樣。那 2 分鐘不算 |
+| session 名稱 | app 在第一次回覆後幾秒才幫 session 取名。mod 每 10 秒重讀一次 session 清單，所以名稱會在 10 秒內出現 |
+
+### 已知差異
+
+- **fast 模式（`F`）**：永遠不顯示。mod 讀不到。
+- **時間**：Claude Code 只在對話有變化時重跑指令，所以指令的時間在兩則訊息之間不動。mod 的時間每秒更新。
+- **剛 resume**：%、`⚡`、方案用量如上，到第一次回覆為止。
+- **每次關閉**：mod 比 Claude Code 晚一點點保存時間，所以每關一次會多算 0.5 到 2 秒。resume 很多次之後，mod 的時間可能快幾秒。
+- **沒有保存時間的 session**：mod 從 0.2.0 起才把時間跟著對話保存。更早的 session 被 resume 後，時間從 resume 那一刻算起；指令則從那個 session 結束時的時間接著算。
+- **detached HEAD**：固定 7 碼。很大的 repo 裡，git 可能印出更多碼。
+- **字型**：Desktop app 用等寬字型，VS Code 用它自己的字型。長條的空格（`░`，灰色 `#3c3c3c`）在 app 的深色背景上很淡，和深色終端一樣。
+
+## 兩列顯示什麼
+
+第 1 列：模型、effort、context、費用、時間、方案用量。第 2 列：git、行數、資料夾、agent、session。以下是指令的真實輸出：
+
+```
+◆ Opus 5.5 ⚙ max T │ ████████░░ 80% 1M │ $3.24 ⚡99% │ 4m43s │ 7d:85% ▼15% (5h 2m)
+⎇ main* │ +2/-2 │ demo-repo │ ⇄ demo-session · bridge:session_01DEMO
+```
+
+| 區段 | 範例 | 內容 |
 | --- | --- | --- |
-| model | `◆ Opus 5.5 ⚙ high`（effort 在第一次回覆後出現） | `Opus 5.5 high` |
-| context | `█░░░░░░░░░ 16% 400k`；70 % 以下綠、89 % 以下黃、90 % 起紅並加 `⚠` | `ctx 16%`，提示列旁另有量表 `░░░░░ 16%` |
-| cost | `$1.23 ⚡39%`：這個 session 的估計費用，以及最近一次請求的 cache 命中率 | `$1.23`（$0.00 時不顯示） |
-| limits | `5h:20% (2h 30m) 7d:83% ▼17% (12h 0m)`：用量、7 天配速、距離重置的時間 | `5h 20% 7d 83% ▼17%` |
-| git | `⎇ main*`（`*`：有未 commit 的變更）；在 linked worktree 裡加 `⚙ worktree:<名稱>` | `⎇ main*` |
-| time | `14m`：session 已經跑了多久 | `14m` |
-| dir | `my-app/src`：專案資料夾，接著是底下的路徑 | 相同 |
+| `model` | `◆ Opus 5.5` | 主迴圈的模型；`[1m]` 模型後面加 `(1M context)` |
+| `effort` | `⚙ max T` | effort；thinking 開著時加 `T` |
+| `bar` | `████████░░ 80%` | context 用量：70 % 以下綠色、到 89 % 黃色、90 % 起紅色加 `⚠` |
+| `size` | `1M` | 模型的視窗 |
+| `cost` | `$3.24` | session 的估計費用 |
+| `cache` | `⚡99%` | 最近一次請求的快取命中率 |
+| `duration` | `4m43s` | session 已執行多久，不含關閉的時間；`/clear` 會重新計算 |
+| `rate` | `5h:12% (2h 5m) 7d:30% ▲16% (6d 23h)` | 方案用量、7 天進度（`▲` 超前、`▼` 落後、`≈` 持平）、距離重置的時間 |
+| `branch` | `⎇ main*` | 分支；追蹤中的檔案有改動時加 `*` |
+| `lines` | `+2/-2` | 這個 session 的編輯新增和刪除的行數 |
+| `dir` | `demo-repo/src` | 專案資料夾，加上底下的路徑 |
+| `agent` | `⚙ reviewer`、`⚙ worktree:feat-x` | `--agent` 名稱，以及 Claude Code 的 worktree |
+| `session` | `⇄ demo-session` | session 在 Claude Code session 清單裡的名稱 |
+| `bridge` | `· bridge:session_01DEMO` | Remote Control 的 id |
 
-7 天配速拿用量和平均速度比：7 天的第 1 天預期 14.3 %，第 2 天 28.6 %，依此類推；每一天從重置的時刻起算。`▲` 表示超前（紅色），`▼` 表示落後。
+## 缺少東西時
+
+| mod 需要 | 缺少時 |
+| --- | --- |
+| git，以及 git 工作目錄 | 不顯示分支區段 |
+| Claude Code 的 session 清單（`<config>/sessions/*.json`） | 不顯示 `⇄` 區段 |
+| Remote Control | 不顯示 `bridge:` id |
+| 方案用量（訂閱制帳號） | 不顯示用量區段 |
+| 第一次回覆 | `0%`，effort 用你的設定值 |
+| 至少一個要顯示的區段 | 提示列上方什麼都不畫 |
+
+`/statusline-mod` 會說明套用了哪幾項。
+
+## 設定
+
+| 欄位 | 值 | 預設 |
+| --- | --- | --- |
+| `show_<區段>` | `true` 或 `false`，上表每個區段一個。名稱和指令的 `--hide` 相同 | `true` |
+| `context_window` | % 的分母：`400k`、`200k`，或 `model`（模型的完整視窗） | `400k` |
+
+在哪裡改：
+
+- **終端**：`/config` 會在 mod 底下列出這些欄位。也可以直接打 `/config statusline-mod.show_cost=false`。
+- **Desktop app**：打 `/config statusline-mod.show_cost=false`，選內建的 `/config`。
+- **VS Code**：沒有設定入口。設定存在 `~/.claude/settings.json`，所以 VS Code 會跟著你在終端或 Desktop app 的設定。
+
+終端的兩列屬於指令：要隱藏區段，請用指令的 `--hide`。
+
+mod 也會讀 Claude Code 裡會改變數值的設定，讀法和 Claude Code 相同：
+
+| 數值 | 讀取來源（第一個有設定的優先） |
+| --- | --- |
+| 第一次回覆之前的 effort | `CLAUDE_CODE_EFFORT_LEVEL`，再來是該模型的 `modelSettings`，再來是 `effortLevel`。第一次回覆之後：請求實際用的 effort |
+| thinking（`T`） | 預設開；`alwaysThinkingEnabled` 為 `false` 或 `MAX_THINKING_TOKENS` 為 `0` 時關 |
+| % 的分母 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW`，再來是 `autoCompactWindow`，再來是 `context_window`；不會超過模型的視窗 |
+| session 清單的資料夾 | `CLAUDE_CONFIG_DIR`，再來是 `~/.claude` |
+
+### 為什麼是 400k
+
+Claude Code 的狀態列和 `/context` 用自動壓縮視窗計算 context，不是用模型的完整視窗。1M token 的模型，`/context` 會顯示 `Auto-compact window: auto (400k tokens)`。mod 拿得到模型的視窗（1M），拿不到 400k，所以用 `context_window` 計算，預設 400k。有設定 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 或 `autoCompactWindow` 時，以它們為準。
+
+## 指令
+
+`/statusline-mod` 會印出兩列，以及每個數值的來源。它不呼叫模型，輸出也不會進入模型的請求：實測時問模型有沒有看到，模型回答沒有。
+
+## 讀取與保存的資料
+
+- 讀取 Claude Code 提供給 mod 的資料：用量量測；每次請求的模型、effort、token 用量；Edit 和 Write 的結果（算行數用）；資料夾的 git 狀態；session 清單檔案；4 個設定鍵；6 個環境變數（`CLAUDE_CODE_AUTO_COMPACT_WINDOW`、`CLAUDE_CODE_EFFORT_LEVEL`、`CLAUDE_CONFIG_DIR`、`HOME`、`MAX_THINKING_TOKENS`、`USERPROFILE`）。不連網路，不呼叫模型。
+- git 在開始時和每個回合結束時讀，回合進行中最多每 5 秒讀一次。Desktop app 或 VS Code 連著時，每 10 秒讀一次 session 清單，取得 app 幫 session 取的名稱。
+- 兩列的數值存在 session 的狀態裡。行數和 session 已經跑的時間在對話結束時跟著對話保存（`lasts: "transcript"`）：離開、`/clear`、換到另一段對話都算。Claude Code 也在同一時間保存自己的數字，所以 resume 或分叉時，兩邊從同一個點接著算。這個值由 Claude Code 寫進對話紀錄檔。
 
 ## 安裝
 
@@ -50,9 +151,9 @@ VS Code：
 /plugin install statusline-mod --marketplace harry18456/cc-statusline-mod
 ```
 
-回答 `y` 加入 marketplace，選範圍（user：每個 session 都載入），再設定或保留下面的設定值。在 shell 裡：`claude plugin install statusline-mod --marketplace harry18456/cc-statusline-mod`。
+回答 `y` 加入 marketplace，再選範圍（user：所有 session）。在 shell 裡：`claude plugin install statusline-mod --marketplace harry18456/cc-statusline-mod`。
 
-Desktop app 不能執行 `/plugin`：點輸入框旁的 **+**，選 **Plugins**、**Add marketplace**，填 `harry18456/cc-statusline-mod`，再按 **Add plugin**。在終端以 user 範圍安裝的 mod，Desktop app 和 VS Code 的 session 也會載入。
+Desktop app 不能用 `/plugin`：點提示框旁的 **+**，再點 **Plugins**、**Add marketplace**，輸入 `harry18456/cc-statusline-mod`，再點 **Add plugin**。在終端以 user 範圍安裝的 mod，Desktop app 和 VS Code 的 session 也會載入。
 
 試用時也可以直接從資料夾載入：
 
@@ -60,48 +161,18 @@ Desktop app 不能執行 `/plugin`：點輸入框旁的 **+**，選 **Plugins**�
 claude --plugin-dir <這個 repo 的路徑>
 ```
 
-## 設定
-
-| 欄位 | 值 | 預設 |
-| --- | --- | --- |
-| `terminal_mode` | `auto`：設定裡有 `statusLine` 指令就保留它的輸出，沒有就畫這個 mod 的兩列。`mod`：用這個 mod 的兩列取代。`command`：只保留指令的輸出。`both`：先指令的輸出，再接這個 mod 的兩列 | `auto` |
-| `context_window` | context 百分比的分母：`400k`、`200k` 或 `model`（模型的完整視窗）。不會超過模型的視窗 | `400k` |
-| `show_model`、`show_context`、`show_cost`、`show_time`、`show_limits`、`show_git`、`show_dir` | `true` / `false`，每段一個 | `true` |
-| `beside_prompt` | Desktop app：提示列旁的量表 | `true` |
-
-在哪裡改：
-
-- **終端**：`/config` 會在 mod 底下列出這些欄位；也可以直接輸入 `/config statusline-mod.show_cost=false`。
-- **Desktop app**：輸入 `/config statusline-mod.show_cost=false`（選標「內建」的 `/config`）。
-- **VS Code**：面板沒有列出欄位。請在終端或 Desktop app 改；值存在 `~/.claude/settings.json`，VS Code 的 session 會跟著變。
-
-值改變時 mod 會帶新值重新載入，session 的計時不會歸零。
-
-### 為什麼是 400k
-
-Claude Code 自己的 statusline 和 `/context` 都拿 auto-compact 視窗當分母，不是模型的完整視窗。在 Claude Code 2.1.345、1M token 的模型上，測試帳號的 `/context` 顯示 `Auto-compact window: auto (400k tokens)`，但 mod 的 API 回報的視窗是 1M。mod 讀不到 400k，所以這個 mod 改用 `context_window` 設定當分母（預設 400k，不超過模型的視窗）。有設定 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 環境變數時，以它的值為準。`/statusline-mod` 會說明目前用哪個分母。
-
-## 指令
-
-`/statusline-mod` 印出完整的一行、context 的 token 數、分母和它的來源、終端模式，以及關掉的段。它不會呼叫模型。
-
-## 會做與不會做的事
-
-- 它讀 Claude Code 交給 mod 的資料：session 的用量量測、每一步模型呼叫的 model、effort 和 token 用量、工作目錄的分支和變更，以及一個環境變數（`CLAUDE_CODE_AUTO_COMPACT_WINDOW`）。它讀一個設定鍵 `statusLine`，用來判斷你有沒有設定指令。它不連網路，也不呼叫模型。
-- 它在 session 的狀態裡存一個值（畫狀態列用的資料），所以重新載入後計時不歸零。它不跨 session 存任何東西。
-- mod 拿不到的資料它也無法顯示：新增或刪除的行數、thinking 與 fast 模式旗標、session 的名稱。這些由 `statusLine` 指令顯示；用 `terminal_mode: both` 可以兩者並存。
-- Desktop app 在右側面板打開時會隱藏量表；狀態列擠的時候只剩約 40 字元。
-
 ## 開發
 
 ```
-claude plugin test .           # 32 個測試，不連網路
+claude plugin test .           # 55 個測試，不連網路
 claude plugin validate .
 ```
 
-`tsc` 需要 Claude Code 載入 mod 時寫進 `.claude-plugin/types/` 的型別（git 會忽略）：先執行一次 `claude --plugin-dir .` 再離開，然後 `tsc --noEmit -p .`。
+`tools/parity-fixtures.py` 用真正的指令產生 `hooks/parity.fixtures.ts`：`python -I tools/parity-fixtures.py <statusline 指令> <空的暫存資料夾>`。暫存資料夾在 git repo 裡面時它會拒絕執行；它用自己的 home、config 和暫存資料夾執行指令。
 
-測試環境：Windows 上的 Claude Code 2.1.345，包括終端（Windows Terminal）、Desktop app 的 Code 分頁和 VS Code 擴充套件。
+`tsc` 需要 Claude Code 載入 mod 時寫進 `.claude-plugin/types/` 的型別（git 會忽略這個資料夾）：先執行一次 `claude --plugin-dir .` 再離開，然後跑 `tsc --noEmit -p .`。
+
+測試環境（Windows）：Windows Terminal 用 Claude Code 2.1.346；Desktop app 的 Code 分頁和 VS Code 擴充套件用 2.1.345。
 
 ## 授權
 

@@ -1,8 +1,8 @@
 {
   "name": "statusline-mod",
   "displayName": "Status line mod",
-  "version": "0.1.0",
-  "description": "One status line for every Claude Code surface: two colored rows under the prompt in a terminal (alone, or kept beside your own statusLine command), a one-line status in the desktop app with a context gauge beside the prompt, and the same line in VS Code. Model and effort, context use, cost and cache hit rate, session time, 5-hour and 7-day limits with pace and reset countdowns, git branch and folder; each section has its own switch in /config. /statusline-mod shows the line and where its numbers come from.",
+  "version": "0.2.0",
+  "description": "The two rows of the claude-code-statusline command, in the Claude desktop app and VS Code: model and effort, context bar, cost and cache hit rate, session time, 5-hour and 7-day limits with pace and reset countdowns; git branch, lines changed, folder, agent or worktree, session name and Remote Control id. They are drawn above the prompt, with the command's colors and symbols. A terminal keeps its own statusLine command: this mod draws nothing there. Each section has its own switch in /config, named as the command's --hide names it. /statusline-mod shows the rows and where each value comes from.",
   "author": {
     "name": "harry18456",
     "url": "https://github.com/harry18456"
@@ -23,22 +23,10 @@
   ],
   "types": "./types/index.d.ts",
   "userConfig": {
-    "terminal_mode": {
-      "type": "string",
-      "title": "Terminal status line",
-      "description": "auto: keep your statusLine command's output when your settings name one, else draw this mod's rows. mod: draw this mod's rows in its place. command: keep the command's output and draw nothing. both: the command's output, then this mod's rows.",
-      "options": [
-        "auto",
-        "mod",
-        "command",
-        "both"
-      ],
-      "default": "auto"
-    },
     "context_window": {
       "type": "string",
       "title": "Context % measured against",
-      "description": "Claude Code's own status line and /context measure context against the auto-compact window (400k for a 1M-token model on the account this was tested with), which a mod cannot read; this sets it, capped at the model's window. A CLAUDE_CODE_AUTO_COMPACT_WINDOW variable wins when set. model: the model's whole window.",
+      "description": "Used while Claude Code's auto-compact window is auto, the size of which a mod cannot read (400k for a 1M-token model on the account this was tested with). A CLAUDE_CODE_AUTO_COMPACT_WINDOW variable or an autoCompactWindow setting that names a size wins. Capped at the model's window. model: the model's whole window.",
       "options": [
         "400k",
         "200k",
@@ -48,38 +36,62 @@
     },
     "show_model": {
       "type": "boolean",
-      "title": "Show the model and effort",
-      "description": "The model's name, and the reasoning effort once the first reply has come.",
+      "title": "Show the model",
+      "description": "◆ and the model's name.",
       "default": true
     },
-    "show_context": {
+    "show_effort": {
       "type": "boolean",
-      "title": "Show context use",
-      "description": "The bar, the percent and the window it is measured against.",
+      "title": "Show the effort",
+      "description": "⚙ and the reasoning effort, then T while thinking is on.",
+      "default": true
+    },
+    "show_bar": {
+      "type": "boolean",
+      "title": "Show the context bar",
+      "description": "The 10-cell bar and the percent of the context window in use (⚠ from 90%).",
+      "default": true
+    },
+    "show_size": {
+      "type": "boolean",
+      "title": "Show the window size",
+      "description": "1M or 200k after the percent; 1M turns red past 200k tokens.",
       "default": true
     },
     "show_cost": {
       "type": "boolean",
-      "title": "Show cost and cache hit rate",
-      "description": "The session's estimated cost, and the prompt cache hit rate of the latest request (terminal and VS Code).",
+      "title": "Show the cost",
+      "description": "The session's estimated cost in US dollars.",
       "default": true
     },
-    "show_time": {
+    "show_cache": {
+      "type": "boolean",
+      "title": "Show the cache hit rate",
+      "description": "⚡ and the prompt cache hit rate of the latest request.",
+      "default": true
+    },
+    "show_duration": {
       "type": "boolean",
       "title": "Show the session time",
-      "description": "How long this session has run.",
+      "description": "How long the session has run, in minutes and seconds.",
       "default": true
     },
-    "show_limits": {
+    "show_rate": {
       "type": "boolean",
-      "title": "Show rate limits",
-      "description": "5-hour and 7-day use, the 7-day pace (▲ ahead of an even pace, ▼ behind) and, in the terminal and VS Code, the time to each reset.",
+      "title": "Show the rate limits",
+      "description": "5-hour and 7-day use, the 7-day pace (▲ ahead of an even pace, ▼ behind) and the time to each reset.",
       "default": true
     },
-    "show_git": {
+    "show_branch": {
       "type": "boolean",
       "title": "Show the git branch",
-      "description": "The branch, * when the working copy has changes, and the worktree's name in a linked worktree.",
+      "description": "⎇, the branch, and * when tracked files have changes.",
+      "default": true
+    },
+    "show_lines": {
+      "type": "boolean",
+      "title": "Show the lines changed",
+      "description": "Lines the session's file edits added and removed (+12/-3).",
       "default": true
     },
     "show_dir": {
@@ -88,10 +100,22 @@
       "description": "The project folder, then the path below it where the session runs.",
       "default": true
     },
-    "beside_prompt": {
+    "show_agent": {
       "type": "boolean",
-      "title": "Desktop app: gauge beside the prompt",
-      "description": "A 5-cell context bar and percent at the right end of the prompt's bottom row. The app hides it while the right-hand panel is open.",
+      "title": "Show the agent or worktree",
+      "description": "⚙ and the --agent name, or worktree:<name> in a worktree Claude Code made.",
+      "default": true
+    },
+    "show_session": {
+      "type": "boolean",
+      "title": "Show the session name",
+      "description": "⇄ and the session's name in Claude Code's session list.",
+      "default": true
+    },
+    "show_bridge": {
+      "type": "boolean",
+      "title": "Show the Remote Control id",
+      "description": "bridge:<id> after the session name while Remote Control is connected.",
       "default": true
     }
   }
