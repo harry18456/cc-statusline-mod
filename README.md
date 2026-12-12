@@ -1,6 +1,8 @@
 # statusline-mod
 
-Claude Code runs a `statusLine` command only in the terminal. This mod draws the two rows of the claude-code-statusline command above the prompt in the desktop app and in VS Code. In the terminal it draws nothing, so your `statusLine` command keeps its place.
+The two rows of [claude-code-statusline](https://github.com/harry18456/claude-code-statusline), as a Claude Code mod. Claude Code runs a `statusLine` command only in the terminal. This mod draws the same two rows in the terminal, in the desktop app and in VS Code.
+
+The mod comes from claude-code-statusline, a `statusLine` command written in Go. The rows, the colors and the symbols are the command's. The mod builds them again from what Claude Code hands mods, and its tests compare them with the command's real output.
 
 [繁體中文](README.zh-TW.md)
 
@@ -8,13 +10,23 @@ Claude Code runs a `statusLine` command only in the terminal. This mod draws the
 
 | Surface | Without the mod | With the mod |
 | --- | --- | --- |
-| Terminal | Your `statusLine` command's two rows | The same. The mod draws nothing here; `/statusline-mod` prints the rows it draws elsewhere |
+| Terminal | Your `statusLine` command's rows, or nothing with no command | The mod's two rows under the command's rows, or alone with no command |
 | Desktop app (Code tab) | Nothing above the prompt | The two rows above the prompt |
 | VS Code (Claude Code panel) | Nothing above the input | The two rows above the input, under VS Code's caption "From the statusline-mod plugin" |
 
-Terminal, with or without the mod. Top: `/statusline-mod`. Bottom: the command's rows.
+Each surface has its own switch: `show_in_terminal`, `show_in_desktop` and `show_in_vscode`. With `show_in_terminal` off, the terminal shows your command's rows alone. In the desktop app and VS Code, a click on the session name or on the Remote Control id copies it, and a toast says whether the copy worked.
 
-![Terminal](docs/terminal.png)
+Terminal, without the mod: the command's rows. This is the top of the next picture: the mod leaves the command's rows as they are.
+
+![Terminal without the mod](docs/terminal-before.png)
+
+Terminal, with the mod and the command, in one session: the command's rows, then the mod's. The values are the same; the time is one second apart.
+
+![Terminal with the mod and the command](docs/terminal-both.png)
+
+Terminal, with the mod and no `statusLine` command:
+
+![Terminal with the mod alone](docs/terminal.png)
 
 Desktop app, without and with the mod:
 
@@ -26,7 +38,7 @@ VS Code, without and with the mod:
 ![VS Code without the mod](docs/vscode-before.png)
 ![VS Code with the mod](docs/vscode-after.png)
 
-Each picture is a new session in the same folder, after the same one-word prompt. The numbers differ from picture to picture because each app sends its own system prompt.
+Each picture is a session in the same folder, after the same one-word prompt. The values differ from picture to picture: each app sends its own system prompt, and the reply in the picture of the mod alone used another model.
 
 ## Same values as the command
 
@@ -61,7 +73,7 @@ In the desktop app and VS Code no command runs. There, the mod's time was compar
 ### Known differences
 
 - **Fast mode (`F`)**: never shown. A mod cannot read it.
-- **Time**: Claude Code runs the command again only when the conversation changes, so the command's time stands still between messages. The mod's time moves every second. In a 60-second idle check, a session that drew the rows used about 1 % of one CPU core more than a terminal session.
+- **Time**: by default the mod's time moves with each message, as the command's does. The two read the clock at their own moments, so they can be a second apart. With `update_every_second` on, the mod's time moves every second: in a 60-second idle check, that cost about 1 % of one CPU core per session.
 - **Remote Control in the desktop app**: a terminal session that you open in the desktop app after `/rc` shows its conversation, but no rows. The app draws such a session in its own view.
 - **Right after a resume**: the %, the `⚡` and the plan use, as above, until the first reply.
 - **Each close**: the mod keeps its time a moment after Claude Code saves its own, so each close adds 0.5 to 2 seconds. After many resumes, the mod's time can be a few seconds ahead.
@@ -95,6 +107,25 @@ Row 1: model, effort, context, cost, time, plan limits. Row 2: git, lines, folde
 | `session` | `⇄ demo-session` | The session's name in Claude Code's session list |
 | `bridge` | `· bridge:session_01DEMO` | The Remote Control id, after `/rc` |
 
+## When you switch something
+
+The rows follow what you switch during a session:
+
+| You switch | With | The rows show it |
+| --- | --- | --- |
+| The model | alt+P, `/model`, `/config` | At once, with the effort your settings give the new model |
+| The effort | `/effort <level>` | At once, held under `maxEffortLevel` when your settings set one, as Claude Code holds it |
+| The effort | alt+P, with ← or → alone | About 0.3 seconds after Claude Code saves the settings. In the desktop app and VS Code, also at the next 10-second read |
+| Thinking (`T`) | `/config` | At once |
+| The session name | `/rename` | At once |
+| Remote Control | `/rc` | In the desktop app and VS Code, within 10 seconds after it connects. In the terminal, after the next message, as the command shows it; `/statusline-mod` shows it at once |
+| The folder | `/cd` | At once, with its branch |
+| The folder | `cd` in Bash | At once, with its branch |
+
+The next reply wins: from then on, the rows show the model and the effort that the request used. One change shows only after the next reply: a switch to a model that does not take the current effort. Claude Code lowers the effort for the request, and the rows show the lower effort after the reply.
+
+`/effort auto` shows the level your settings name, at once. When your settings name no level, the rows show no effort until the next reply names the model's default.
+
 ## When something is missing
 
 | The mod needs | When it is missing |
@@ -103,8 +134,10 @@ Row 1: model, effort, context, cost, time, plan limits. Row 2: git, lines, folde
 | Claude Code's session list (`<config>/sessions/*.json`) | No `⇄` section |
 | Remote Control | No `bridge:` id |
 | Plan limits (a subscription) | No limits section |
-| A first reply | `0%`, and the effort from your settings |
-| A section to show | Nothing above the prompt |
+| A first reply | `0%`, and the effort your settings name (none when they name none) |
+| A `statusLine` command | In the terminal, the mod's rows alone |
+| Room in the terminal for the command's rows and the mod's | The command's rows alone. The mod never cuts the command's rows |
+| A section to show | Nothing |
 
 `/statusline-mod` says which of these applied.
 
@@ -112,8 +145,14 @@ Row 1: model, effort, context, cost, time, plan limits. Row 2: git, lines, folde
 
 | Field | Values | Default |
 | --- | --- | --- |
+| `show_in_terminal` | `true`: the two rows under the prompt, after your `statusLine` command's rows. `false`: the command's rows alone | `true` |
+| `show_in_desktop` | `true`: the two rows above the prompt in the desktop app's Code tab | `true` |
+| `show_in_vscode` | `true`: the two rows above the input in VS Code's Claude Code panel | `true` |
+| `update_every_second` | `false`: the time moves with each message, as the command's does. `true`: the time moves every second, for about 1 % of one CPU core per session | `false` |
 | `show_<section>` | `true` or `false`, one for each section above. The names are those of the command's `--hide` | `true` |
 | `context_window` | What the % is measured against: `400k`, `200k`, or `model` (the model's whole window) | `400k` |
+
+The `show_<section>` switches hide sections in the mod's rows on every surface. Your `statusLine` command's rows follow the command's own `--hide`.
 
 Where to change them:
 
@@ -121,13 +160,11 @@ Where to change them:
 - **Desktop app**: type `/config statusline-mod.show_cost=false`, and pick the built-in `/config`.
 - **VS Code**: no entry. The values live in `~/.claude/settings.json`, so VS Code follows what you set in the terminal or the desktop app.
 
-The terminal's rows belong to the command: hide sections there with its `--hide`.
-
 The mod also reads the Claude Code settings that change the values, the way Claude Code reads them:
 
 | Value | Read from (the first one set wins) |
 | --- | --- |
-| Effort, until the first reply | `CLAUDE_CODE_EFFORT_LEVEL`, then `modelSettings` for the model, then `effortLevel`. After the first reply: the effort the request used |
+| Effort, until the first reply | `CLAUDE_CODE_EFFORT_LEVEL`, then `modelSettings` for the model, then `effortLevel`, held under `maxEffortLevel`. A variable of `auto` or `unset` names none. After the first reply: the effort the request used |
 | Thinking (`T`) | On, unless `alwaysThinkingEnabled` is `false` or `MAX_THINKING_TOKENS` is `0` |
 | What the % is measured against | `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then `autoCompactWindow`, then `context_window`; never more than the model's window |
 | The session list folder | `CLAUDE_CONFIG_DIR`, then `~/.claude` |
@@ -142,23 +179,23 @@ Claude Code's status line and `/context` measure the context against the auto-co
 
 ## What it reads and keeps
 
-- It reads what Claude Code hands mods: the usage measurements; each request's model, effort and token use; the results of Edit and Write, for the line counts; the folder's git status; the session list files; 4 settings keys; and 6 environment variables (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CONFIG_DIR`, `HOME`, `MAX_THINKING_TOKENS`, `USERPROFILE`). It calls no network and no model.
-- It reads git at the start and at each turn's end, and at most every 5 seconds during a turn. While the desktop app or VS Code is attached, it reads the session list every 10 seconds, for the name the app gives the session.
+- It reads what Claude Code hands mods: the usage measurements; each request's model, effort and token use; the model switches; the results of Edit and Write, for the line counts; the folder's git status; the session list files; 5 settings keys (`alwaysThinkingEnabled`, `autoCompactWindow`, `effortLevel`, `maxEffortLevel`, `modelSettings`); and 6 environment variables (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CONFIG_DIR`, `HOME`, `MAX_THINKING_TOKENS`, `USERPROFILE`). It calls no network and no model.
+- It reads git at the start, at each turn's end, after `/cd` or a `cd` in Bash, and at most every 5 seconds during a turn. It reads the settings again when you switch the model, the effort or a setting, about 0.3 seconds after Claude Code saves them: one read for a burst of changes. Claude Code holds the settings in memory, so this reads no file. A request reads no settings: it uses the last read.
+- While the desktop app or VS Code draws the rows, it reads the session list and the settings every 10 seconds: the app names a session after its first reply, and Remote Control adds its id once it connects. Of the session list files, it reads again only the files that changed. A terminal runs no such clock: it reads at the events, as the command does. With every surface switched off, or under `claude -p`, the mod reads nothing after the events; `/statusline-mod` still reads.
 - It keeps the rows' values in the session's state. It also keeps the line counts and the session's duration with the conversation (`lasts: "transcript"`) when the conversation ends: an exit, a `/clear`, or a move to another conversation. Claude Code saves its own counts at the same moments, so a resume or a fork brings both back from the same point. Claude Code writes the mod's value to the transcript file.
 
 ## Install
 
-At the prompt of a terminal session:
-
 ```
-/plugin install statusline-mod --marketplace harry18456/cc-statusline-mod
+/plugin marketplace add harry18456/cc
+/plugin install statusline-mod@harry18456
 ```
 
-Answer `y` to add the marketplace, then pick a scope (user: every session). From a shell: `claude plugin install statusline-mod --marketplace harry18456/cc-statusline-mod`.
+Pick a scope when asked (user: every session). A mod installed from a terminal at the user scope loads in the desktop app's and VS Code's sessions too.
 
-In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `harry18456/cc-statusline-mod`, then **Add plugin**. A mod installed from a terminal at the user scope loads in the desktop app's and VS Code's sessions too.
+In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `harry18456/cc`, then **Add plugin**.
 
-Or load it from a folder while trying it:
+Or load it from a folder:
 
 ```
 claude --plugin-dir <path to this repo>
@@ -167,7 +204,7 @@ claude --plugin-dir <path to this repo>
 ## Development
 
 ```
-claude plugin test .           # 55 tests, no network
+claude plugin test .           # 92 tests, no network
 claude plugin validate .
 ```
 
