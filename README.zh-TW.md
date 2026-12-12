@@ -40,11 +40,13 @@ VS Code，沒有 mod 與有 mod：
 
 每張圖都是同一個資料夾的 session，送出同一句一個字的提示。各張圖的數值不同：各介面送出的系統提示不同，而「只有 mod」那張的回覆用了另一個模型。
 
+這些圖都有 effort 區段（`⚙ max T`）。現在它預設不顯示，見[已知差異](#已知差異)。
+
 ## 數值與指令一致
 
 用兩種方式和指令比對：
 
-1. **測試**：`tools/parity-fixtures.py` 拿 7 份 payload 執行真正的指令。測試逐段比對 mod 的兩列和指令的輸出，文字和顏色都比。
+1. **測試**：`tools/parity-fixtures.py` 拿 7 份 payload 執行真正的指令。測試逐段比對 mod 的兩列和指令的輸出，文字和顏色都比。指令會畫 effort 區段，所以測試會把它打開。
 2. **實測**：Claude Code 2.1.346 的終端 session，每一步都把指令的兩列和 `/statusline-mod` 並排比：
 
 | 步驟 | 結果 |
@@ -73,7 +75,7 @@ Desktop app 和 VS Code 不執行指令。所以在這兩個介面，mod 的時�
 ### 已知差異
 
 - **fast 模式（`F`）**：永遠不顯示。mod 讀不到。
-- **alt+P 選了 Claude Code 不存的 effort**（max，或選回已存的等級）：送出下一則訊息時才顯示。見[切換時的更新](#切換時的更新)。
+- **effort（`⚙ max T`）預設不顯示**：mod 沒辦法好好追蹤它。alt+P 選 max，或選回設定裡已存的等級，都要等你送出下一則訊息才會更新（見[切換時的更新](#切換時的更新)）。`T` 跟著 thinking 設定走，但 Opus 5.5、Sonnet 5.5、Haiku 5.5 的 thinking 關不掉。還是想顯示的話，打 `/config statusline-mod.show_effort=true`。
 - **時間**：預設情況下，mod 的時間和指令一樣，每則訊息才更新。兩邊各自在不同時間點讀時鐘，所以可能差 1 秒。打開 `update_every_second` 後，mod 的時間每秒更新：閒置 60 秒的量測中，每個 session 多用約 1% 的單核 CPU。
 - **在 Desktop app 打開 Remote Control session**：終端下 `/rc` 後，在 Desktop app 打開這個 session，看得到對話，但沒有兩列。app 用另一種畫面顯示這種 session。
 - **剛 resume**：%、`⚡`、方案用量如上，到第一次回覆為止。
@@ -94,7 +96,7 @@ Desktop app 和 VS Code 不執行指令。所以在這兩個介面，mod 的時�
 | 區段 | 範例 | 內容 |
 | --- | --- | --- |
 | `model` | `◆ Opus 5.5` | 主迴圈的模型；`[1m]` 模型後面加 `(1M context)` |
-| `effort` | `⚙ max T` | effort；thinking 開著時加 `T` |
+| `effort` | `⚙ max T` | effort；thinking 開著時加 `T`。預設不顯示 |
 | `bar` | `████████░░ 80%` | context 用量：70 % 以下綠色、到 89 % 黃色、90 % 起紅色加 `⚠` |
 | `size` | `1M` | 模型的視窗 |
 | `cost` | `$3.24` | session 的估計費用 |
@@ -110,7 +112,7 @@ Desktop app 和 VS Code 不執行指令。所以在這兩個介面，mod 的時�
 
 ## 切換時的更新
 
-你在 session 裡切換的東西，兩列都會跟著更新：
+你在 session 裡切換的東西，兩列都會跟著更新（effort 要打開 `show_effort` 才會顯示）：
 
 | 你切換的東西 | 方式 | 兩列什麼時候更新 |
 | --- | --- | --- |
@@ -152,10 +154,10 @@ alt+P 有兩種選法，要等你送出下一則訊息才會顯示：選 max，�
 | `show_in_desktop` | `true`：兩列畫在 Desktop app Code 分頁的提示列上方 | `true` |
 | `show_in_vscode` | `true`：兩列畫在 VS Code Claude Code 面板的輸入框上方 | `true` |
 | `update_every_second` | `false`：時間每則訊息才更新，和指令一樣。`true`：時間每秒更新，每個 session 多用約 1% 的單核 CPU | `false` |
-| `show_<區段>` | `true` 或 `false`，上表每個區段一個。名稱和指令的 `--hide` 相同 | `true` |
+| `show_<區段>` | `true` 或 `false`，上表每個區段一個。名稱和指令的 `--hide` 相同 | `true`；`show_effort` 是 `false` |
 | `context_window` | % 的分母：`400k`、`200k`，或 `model`（模型的完整視窗） | `400k` |
 
-`show_<區段>` 開關會在每個介面隱藏 mod 那兩列裡的區段。你的 `statusLine` 指令的兩列，由指令自己的 `--hide` 控制。
+`show_<區段>` 開關會在每個介面隱藏 mod 那兩列裡的區段。你的 `statusLine` 指令的兩列，由指令自己的 `--hide` 控制。`show_effort` 預設關閉，原因見[已知差異](#已知差異)。
 
 在哪裡改：
 

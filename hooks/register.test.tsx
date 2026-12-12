@@ -2,6 +2,9 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+// The effort section is off by default (the mod cannot follow every effort change); these tests turn it on.
+const EFFORT_ON = { options: { show_effort: true } }
+
 const START = Date.parse('2026-12-11T16:00:00.000Z')
 const BAND = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 140 }
 const HOME = 'C:\\Users\\demo'
@@ -225,7 +228,7 @@ async function band($: Engine, surface: 'terminal' | 'desktop' | 'vscode', props
   return { rows, colors }
 }
 
-test('the desktop app: the two rows above the prompt, as the statusline command draws them', async ($, on) => {
+test('the desktop app: the two rows above the prompt, as the statusline command draws them', EFFORT_ON, async ($, on) => {
   const eng = engine(on)
   await startSession($, eng)
   await step($, STEP)
@@ -239,6 +242,20 @@ test('the desktop app: the two rows above the prompt, as the statusline command 
   expect(colors.some(p => p.color === 'red' && p.weight === 'bold')).toBe(true)
   expect(colors).toContainEqual({ dimColor: true })
   expect(colors).toContainEqual({ mono: true })
+})
+
+test('by default the rows show no effort and no T, on every surface; /effort changes nothing they show', async ($, on) => {
+  const eng = engine(on, { settings: { effortLevel: 'xhigh' } })
+  on('command.run', { command: 'effort' }, () => ({ text: 'Set effort level' }) as never)
+  await startSession($, eng)
+  await step($, STEP)
+  await $.command.run({ command: 'effort', args: 'low' } as never)
+  await eng.clock.settle()
+
+  const first = '◆ Opus 5.5 │ █░░░░░░░░░ 16% 1M │ $1.23 ⚡60% │ 7d:83% ▼17% (12h 0m)'
+  expect((await band($, 'desktop')).rows[0]).toBe(first)
+  expect((await band($, 'vscode')).rows[0]).toBe(first)
+  expect(plainText(await statusLine($, eng, null)).split('\n')[0]).toBe(first)
 })
 
 test('VS Code draws the same rows; a terminal draws under the prompt, not in the band, and a survey keeps the band', async ($, on) => {
@@ -259,7 +276,7 @@ test('update_every_second: the time counts seconds while the desktop app is atta
   expect((await band($, 'desktop')).rows[0]).toContain('│ 1m5s │')
 })
 
-test('effort: the settings until the first reply, then the reply; a subagent changes nothing', async ($, on) => {
+test('effort: the settings until the first reply, then the reply; a subagent changes nothing', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { settings: { effortLevel: 'xhigh', modelSettings: { 'claude-opus-5-5': { effortLevel: 'medium' } } } })
   await startSession($, eng)
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 ⚙ medium T │')
@@ -269,7 +286,7 @@ test('effort: the settings until the first reply, then the reply; a subagent cha
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 ⚙ high T │')
 })
 
-test('settings Claude Code reads: thinking off drops the T, autoCompactWindow moves the percent', async ($, on) => {
+test('settings Claude Code reads: thinking off drops the T, autoCompactWindow moves the percent', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { settings: { alwaysThinkingEnabled: false, autoCompactWindow: 200_000 } })
   await startSession($, eng)
   await step($, STEP)
@@ -350,7 +367,7 @@ test('CLAUDE_CONFIG_DIR is read before ~/.claude, as the command reads it', asyn
   expect((await band($, 'desktop')).rows[1]).toContain('⇄ from-config-dir · bridge:session_01DEMO')
 })
 
-test('an agent the session runs as, and a worktree Claude Code made', async ($, on) => {
+test('an agent the session runs as, and a worktree Claude Code made', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { agentType: 'reviewer' })
   await startSession($, eng)
   expect((await band($, 'desktop')).rows[1]).toContain('│ app/src │ ⚙ reviewer │')
@@ -381,7 +398,7 @@ test('lines: Edit and Write results add up; a refused or held edit counts nothin
   expect((await band($, 'desktop')).rows[1]).toBe('⎇ main* │ +4/-1 │ app/src │ ⇄ demo · bridge:session_01DEMO')
 })
 
-test('hidden sections leave the rows', { options: { show_cost: false, show_cache: false, show_bridge: false, show_branch: false } }, async ($, on) => {
+test('hidden sections leave the rows', { options: { show_effort: true, show_cost: false, show_cache: false, show_bridge: false, show_branch: false } }, async ($, on) => {
   const eng = engine(on)
   await startSession($, eng)
   await step($, STEP)
@@ -391,7 +408,7 @@ test('hidden sections leave the rows', { options: { show_cost: false, show_cache
   expect(rows[1]).toBe('app/src │ ⇄ demo')
 })
 
-test('/statusline-mod: the rows and where each value comes from', async ($, on) => {
+test('/statusline-mod: the rows and where each value comes from', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { surfaces: ['terminal'] })
   await startSession($, eng, 'terminal')
   await step($, STEP)
@@ -457,7 +474,7 @@ test('the session name: the clock reads the list again every 10 seconds while th
   expect((await band($, 'desktop')).rows[1]).toBe('⎇ main* │ app/src │ ⇄ Fix the login page · bridge:session_01DEMO')
 })
 
-test('thinking follows the settings during the session; CLAUDE_CODE_EFFORT_LEVEL names the effort before the first reply', async ($, on) => {
+test('thinking follows the settings during the session; CLAUDE_CODE_EFFORT_LEVEL names the effort before the first reply', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { env: { USERPROFILE: HOME, CLAUDE_CODE_EFFORT_LEVEL: 'low' }, settings: { effortLevel: 'xhigh' } })
   await startSession($, eng)
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 ⚙ low T │')
@@ -468,7 +485,7 @@ test('thinking follows the settings during the session; CLAUDE_CODE_EFFORT_LEVEL
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 ⚙ low │')
 })
 
-test('a model chosen with [1m] is named as Claude Code names it', async ($, on) => {
+test('a model chosen with [1m] is named as Claude Code names it', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { model: 'claude-opus-4-8[1m]' })
   await startSession($, eng)
   await step($, { ...STEP, model: 'claude-opus-4-8' })
@@ -478,7 +495,7 @@ test('a model chosen with [1m] is named as Claude Code names it', async ($, on) 
 /** What a model switch carries besides the models: the picker's, with nothing to re-cache. */
 const SWITCH = { source: 'picker', context_tokens: 0, prompt_cache_warm: true, cache_ttl: '5m', estimated_cache_write_usd: 0, pricing: 'catalog' }
 
-test("a model switch (alt+P's picker, /model) shows at once, with the new model's own effort, in the band and the terminal", async ($, on) => {
+test("a model switch (alt+P's picker, /model) shows at once, with the new model's own effort, in the band and the terminal", EFFORT_ON, async ($, on) => {
   const eng = engine(on, { settings: { effortLevel: 'xhigh', modelSettings: { 'claude-sonnet-5-5': { effortLevel: 'medium' } } } })
   await startSession($, eng)
   await step($, { ...STEP, effort: 'xhigh' })
@@ -496,7 +513,7 @@ test("a model switch (alt+P's picker, /model) shows at once, with the new model'
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Sonnet 5.5 ⚙ high T │')
 })
 
-test("an effort changed in the settings after a reply (alt+P's picker) shows at the clock's next read, which runs no git", async ($, on) => {
+test("an effort changed in the settings after a reply (alt+P's picker) shows at the clock's next read, which runs no git", EFFORT_ON, async ($, on) => {
   const eng = engine(on, { settings: { effortLevel: 'xhigh' } })
   await startSession($, eng)
   await step($, { ...STEP, effort: 'xhigh' })
@@ -515,7 +532,7 @@ test("an effort changed in the settings after a reply (alt+P's picker) shows at 
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 ⚙ max T │')
 })
 
-test('/effort <level> shows at once and stays until the next reply', async ($, on) => {
+test('/effort <level> shows at once and stays until the next reply', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { settings: { effortLevel: 'xhigh' } })
   on('command.run', { command: 'effort' }, () => ({ text: 'Set effort level' }) as never)
   await startSession($, eng)
@@ -532,7 +549,7 @@ test('/effort <level> shows at once and stays until the next reply', async ($, o
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 ⚙ high T │')
 })
 
-test('/effort under CLAUDE_CODE_EFFORT_LEVEL shows the variable, which Claude Code puts over the command', async ($, on) => {
+test('/effort under CLAUDE_CODE_EFFORT_LEVEL shows the variable, which Claude Code puts over the command', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { env: { USERPROFILE: HOME, CLAUDE_CODE_EFFORT_LEVEL: 'medium' } })
   on('command.run', { command: 'effort' }, () => ({ text: '' }) as never)
   await startSession($, eng)
@@ -542,7 +559,7 @@ test('/effort under CLAUDE_CODE_EFFORT_LEVEL shows the variable, which Claude Co
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 ⚙ medium T │')
 })
 
-test("a /config change of Claude Code's own rows reads the settings at once: thinking off drops the T", async ($, on) => {
+test("a /config change of Claude Code's own rows reads the settings at once: thinking off drops the T", EFFORT_ON, async ($, on) => {
   const eng = engine(on)
   on('config.set', (_, e) => ({ value: e.value }) as never)
   await startSession($, eng)
@@ -561,7 +578,7 @@ test("a /config change of Claude Code's own rows reads the settings at once: thi
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 ⚙ max │')
 })
 
-test('a burst of settings changes (an edit) makes one read, once the change has landed; a skill changes no setting', async ($, on) => {
+test('a burst of settings changes (an edit) makes one read, once the change has landed; a skill changes no setting', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { settings: { effortLevel: 'xhigh' } })
   await startSession($, eng)
   await step($, { ...STEP, effort: 'xhigh' })
@@ -610,7 +627,7 @@ function holdUsage(eng: ReturnType<typeof engine>) {
   }
 }
 
-test("a model switch while a turn end's read is under way: the read does not undo it", async ($, on) => {
+test("a model switch while a turn end's read is under way: the read does not undo it", EFFORT_ON, async ($, on) => {
   const eng = engine(on)
   await startSession($, eng)
   await step($, { ...STEP, effort: 'xhigh' })
@@ -633,7 +650,7 @@ test("a model switch while a turn end's read is under way: the read does not und
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Sonnet 5.5 ⚙ xhigh T │')
 })
 
-test("/effort right after a turn end, while the turn end's read is under way: the read does not undo it", async ($, on) => {
+test("/effort right after a turn end, while the turn end's read is under way: the read does not undo it", EFFORT_ON, async ($, on) => {
   const eng = engine(on, { settings: { effortLevel: 'xhigh' } })
   on('command.run', { command: 'effort' }, () => ({ text: '' }) as never)
   await startSession($, eng)
@@ -654,7 +671,7 @@ test("/effort right after a turn end, while the turn end's read is under way: th
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 ⚙ low T │')
 })
 
-test('/effort auto drops an earlier /effort level: no effort until the next reply names the default', async ($, on) => {
+test('/effort auto drops an earlier /effort level: no effort until the next reply names the default', EFFORT_ON, async ($, on) => {
   const eng = engine(on)
   on('command.run', { command: 'effort' }, () => ({ text: '' }) as never)
   await startSession($, eng)
@@ -674,7 +691,7 @@ test('/effort auto drops an earlier /effort level: no effort until the next repl
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 ⚙ high T │')
 })
 
-test("/effort auto with a level in the settings shows that level; a setting taken away shows none", async ($, on) => {
+test("/effort auto with a level in the settings shows that level; a setting taken away shows none", EFFORT_ON, async ($, on) => {
   const eng = engine(on, { settings: { effortLevel: 'medium' } })
   on('command.run', { command: 'effort' }, () => ({ text: '' }) as never)
   await startSession($, eng)
@@ -692,7 +709,7 @@ test("/effort auto with a level in the settings shows that level; a setting take
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 │')
 })
 
-test('maxEffortLevel holds the settings level and an /effort choice under it; a variable of auto names no level', async ($, on) => {
+test('maxEffortLevel holds the settings level and an /effort choice under it; a variable of auto names no level', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { settings: { effortLevel: 'max', maxEffortLevel: 'high' } })
   on('command.run', { command: 'effort' }, () => ({ text: '' }) as never)
   await startSession($, eng)
@@ -710,7 +727,7 @@ test('a CLAUDE_CODE_EFFORT_LEVEL of auto names no level, over the settings', asy
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5 │')
 })
 
-test("a subagent's model switch changes nothing the rows show", async ($, on) => {
+test("a subagent's model switch changes nothing the rows show", EFFORT_ON, async ($, on) => {
   // /model shows an alias: the rows name the model the main loop's request used.
   const eng = engine(on, { model: 'opus' })
   await startSession($, eng)
@@ -749,7 +766,7 @@ test('the switch hooks pass the answer beneath through; a refused /config row re
   expect((await band($, 'desktop')).rows[0]).toContain('◆ Opus 5.5')
 })
 
-test('a request reads no settings: the step uses what the last read found', async ($, on) => {
+test('a request reads no settings: the step uses what the last read found', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { settings: { effortLevel: 'xhigh' } })
   await startSession($, eng)
   await $.turn.complete(TURN as never)
@@ -936,7 +953,7 @@ test('the conversation keeps its duration when it ends, not at an unload', async
   expect(kept).toHaveLength(count)
 })
 
-test('a terminal: the two rows under the statusLine command\'s rows, colored as the command colors them', async ($, on) => {
+test('a terminal: the two rows under the statusLine command\'s rows, colored as the command colors them', EFFORT_ON, async ($, on) => {
   const eng = engine(on, { surfaces: ['terminal'] })
   await startSession($, eng, 'terminal')
   await step($, STEP)

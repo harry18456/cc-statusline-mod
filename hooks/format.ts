@@ -27,6 +27,13 @@ export const SECTIONS = [
 ] as const
 export type Section = (typeof SECTIONS)[number]
 
+/**
+ * Sections off until the person turns them on. The effort: a mod cannot follow it well. alt+P's max and
+ * a pick of the level the settings hold send no event, and `T` reads the thinking setting, not a model
+ * that always thinks.
+ */
+export const OFF_BY_DEFAULT: ReadonlySet<Section> = new Set<Section>(['effort'])
+
 export const CONTEXT_WINDOWS = ['400k', '200k', 'model'] as const
 export type ContextWindow = (typeof CONTEXT_WINDOWS)[number]
 
@@ -81,7 +88,7 @@ function flag(value: unknown, fallback: boolean): boolean {
 /** Reads the `userConfig` values; anything missing or unknown falls back to the default. */
 export function readSettings(options: Readonly<Record<string, unknown>>): Settings {
   const shown = {} as Record<Section, boolean>
-  for (const section of SECTIONS) shown[section] = flag(options[`show_${section}`], true)
+  for (const section of SECTIONS) shown[section] = flag(options[`show_${section}`], !OFF_BY_DEFAULT.has(section))
   const drawnOn = {} as Record<DrawSurface, boolean>
   for (const surface of SURFACES) drawnOn[surface] = flag(options[`show_in_${surface}`], true)
   return {

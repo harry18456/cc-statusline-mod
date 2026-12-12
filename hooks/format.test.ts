@@ -73,10 +73,13 @@ const SNAP: Snapshot = {
   now: NOW,
 }
 
-test('settings: every section shows by default; false or "false" hides one; an unknown window falls back to 400k', () => {
+test('settings: every section but the effort shows by default; false or "false" hides one; an unknown window falls back to 400k', () => {
   const d = readSettings({})
-  expect(Object.values(d.shown).every(Boolean)).toBe(true)
+  expect(Object.entries(d.shown).filter(([, on]) => !on).map(([section]) => section)).toEqual(['effort'])
   expect(Object.keys(d.shown)).toHaveLength(14)
+  expect(readSettings({ show_effort: true }).shown.effort).toBe(true)
+  expect(readSettings({ show_effort: 'true' }).shown.effort).toBe(true)
+  expect(readSettings({ show_effort: 'junk' }).shown.effort).toBe(false)
   expect(d.contextWindow).toBe('400k')
   const s = readSettings({ show_cost: false, show_bridge: 'false', show_model: 'junk', context_window: '200k' })
   expect(s.shown.cost).toBe(false)
@@ -223,10 +226,13 @@ test('the session name and its Remote Control id are cleaned as the command clea
   expect(validBridgeId(undefined)).toBe(false)
 })
 
-test('rows: before the first reply the bar reads 0 %, and cost reads $0.00', () => {
-  const [one, two] = rows({ ...EMPTY, model: 'claude-opus-5-5', effort: 'xhigh', window: 1_000_000, cwd: 'D:\\work\\app', now: NOW, startedAt: NOW }, readSettings({}), {})
-  expect(plain(one)).toBe('◆ Opus 5.5 ⚙ xhigh T │ ░░░░░░░░░░ 0% 1M │ $0.00')
+test('rows: before the first reply the bar reads 0 %, and cost reads $0.00; the effort shows only when turned on', () => {
+  const snap = { ...EMPTY, model: 'claude-opus-5-5', effort: 'xhigh', window: 1_000_000, cwd: 'D:\\work\\app', now: NOW, startedAt: NOW }
+  const [one, two] = rows(snap, readSettings({}), {})
+  expect(plain(one)).toBe('◆ Opus 5.5 │ ░░░░░░░░░░ 0% 1M │ $0.00')
   expect(plain(two)).toBe('app')
+  const [on] = rows(snap, readSettings({ show_effort: true }), {})
+  expect(plain(on)).toBe('◆ Opus 5.5 ⚙ xhigh T │ ░░░░░░░░░░ 0% 1M │ $0.00')
 })
 
 test('rows: every section hidden leaves two empty rows', () => {
@@ -247,7 +253,7 @@ test('the colors the desktop app and VS Code draw', () => {
 })
 
 test('/statusline-mod: the rows, then where the values come from', () => {
-  const text = report(SNAP, readSettings({ show_bridge: false }), { settings: 'auto' }, { git: 'main', session: 'demo', effort: 'max, from the latest reply', thinking: 'on', time: 'counted from the session start' })
+  const text = report(SNAP, readSettings({ show_bridge: false, show_effort: true }), { settings: 'auto' }, { git: 'main', session: 'demo', effort: 'max, from the latest reply', thinking: 'on', time: 'counted from the session start' })
   expect(text).toContain('◆ Opus 5.5 ⚙ max T │ █░░░░░░░░░ 16% 1M │ $1.23 ⚡39% │ 14m0s │ 7d:83%')
   expect(text).toContain('⎇ main* │ app/src')
   expect(text).toContain("62,358 tokens, measured against 400,000 tokens, from this mod's context_window setting (400k), as autoCompactWindow is auto")

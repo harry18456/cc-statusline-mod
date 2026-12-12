@@ -67,8 +67,8 @@
     "show_effort": {
       "type": "boolean",
       "title": "Show the effort",
-      "description": "⚙ and the reasoning effort, then T while thinking is on.",
-      "default": true
+      "description": "⚙ and the reasoning effort, then T while thinking is on. Off by default: the mod cannot follow it well. alt+P's max shows only after the next message, and T follows the thinking setting.",
+      "default": false
     },
     "show_bar": {
       "type": "boolean",

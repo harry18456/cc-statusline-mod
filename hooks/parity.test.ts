@@ -11,7 +11,8 @@ function merged(runs: readonly Run[]): [string, string][] {
 
 for (const c of CASES) {
   test(`draws what the statusline command draws: ${c.name}`, () => {
-    const options: Record<string, unknown> = {}
+    // The command draws the effort; the mod's is off by default, so the comparison turns it on.
+    const options: Record<string, unknown> = { show_effort: true }
     for (const section of c.hidden) options[`show_${section}`] = false
     // The name and the Remote Control id come from the same session list entry the command read.
     const found = c.registry === null ? null : parseEntry(JSON.stringify(c.registry), c.sessionId)

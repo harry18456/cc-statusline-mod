@@ -40,11 +40,13 @@ VS Code, without and with the mod:
 
 Each picture is a session in the same folder, after the same one-word prompt. The values differ from picture to picture: each app sends its own system prompt, and the reply in the picture of the mod alone used another model.
 
+The pictures show the effort section (`⚙ max T`). It is off by default now: see [Known differences](#known-differences).
+
 ## Same values as the command
 
 The rows were checked against the command in two ways:
 
-1. **Tests.** `tools/parity-fixtures.py` runs the real command on 7 payloads. The tests compare the mod's rows with that output: the text and the color of every run.
+1. **Tests.** `tools/parity-fixtures.py` runs the real command on 7 payloads. The tests compare the mod's rows with that output: the text and the color of every run. They turn the effort section on, as the command draws it.
 2. **Live.** Terminal sessions on Claude Code 2.1.346, the command's rows next to `/statusline-mod` after each step:
 
 | Step | Result |
@@ -73,7 +75,7 @@ In the desktop app and VS Code no command runs. There, the mod's time was compar
 ### Known differences
 
 - **Fast mode (`F`)**: never shown. A mod cannot read it.
-- **alt+P effort that Claude Code does not save** (max, or back to the saved level): the mod shows it when you send the next message. See [When you switch something](#when-you-switch-something).
+- **The effort (`⚙ max T`) is off by default**: the mod cannot follow it well. alt+P's max, and a pick of the level the settings already hold, show only when you send the next message (see [When you switch something](#when-you-switch-something)). `T` follows the thinking setting, but Opus 5.5, Sonnet 5.5 and Haiku 5.5 do not turn thinking off. To show it anyway: `/config statusline-mod.show_effort=true`.
 - **Time**: by default the mod's time moves with each message, as the command's does. The two read the clock at their own moments, so they can be a second apart. With `update_every_second` on, the mod's time moves every second: in a 60-second idle check, that cost about 1 % of one CPU core per session.
 - **Remote Control in the desktop app**: a terminal session that you open in the desktop app after `/rc` shows its conversation, but no rows. The app draws such a session in its own view.
 - **Right after a resume**: the %, the `⚡` and the plan use, as above, until the first reply.
@@ -94,7 +96,7 @@ Row 1: model, effort, context, cost, time, plan limits. Row 2: git, lines, folde
 | Section | Example | What it is |
 | --- | --- | --- |
 | `model` | `◆ Opus 5.5` | The main loop's model; `(1M context)` after a `[1m]` model |
-| `effort` | `⚙ max T` | The effort, and `T` while thinking is on |
+| `effort` | `⚙ max T` | The effort, and `T` while thinking is on. Off by default |
 | `bar` | `████████░░ 80%` | Context used: green under 70 %, yellow to 89 %, red from 90 % with `⚠` |
 | `size` | `1M` | The model's window |
 | `cost` | `$3.24` | The session's estimated cost |
@@ -110,7 +112,7 @@ Row 1: model, effort, context, cost, time, plan limits. Row 2: git, lines, folde
 
 ## When you switch something
 
-The rows follow what you switch during a session:
+The rows follow what you switch during a session (the effort shows only with `show_effort` on):
 
 | You switch | With | The rows show it |
 | --- | --- | --- |
@@ -152,10 +154,10 @@ Two alt+P picks show only when you send the next message: max, and a level that 
 | `show_in_desktop` | `true`: the two rows above the prompt in the desktop app's Code tab | `true` |
 | `show_in_vscode` | `true`: the two rows above the input in VS Code's Claude Code panel | `true` |
 | `update_every_second` | `false`: the time moves with each message, as the command's does. `true`: the time moves every second, for about 1 % of one CPU core per session | `false` |
-| `show_<section>` | `true` or `false`, one for each section above. The names are those of the command's `--hide` | `true` |
+| `show_<section>` | `true` or `false`, one for each section above. The names are those of the command's `--hide` | `true`; `show_effort`: `false` |
 | `context_window` | What the % is measured against: `400k`, `200k`, or `model` (the model's whole window) | `400k` |
 
-The `show_<section>` switches hide sections in the mod's rows on every surface. Your `statusLine` command's rows follow the command's own `--hide`.
+The `show_<section>` switches hide sections in the mod's rows on every surface. Your `statusLine` command's rows follow the command's own `--hide`. `show_effort` is off by default: see [Known differences](#known-differences).
 
 Where to change them:
 
