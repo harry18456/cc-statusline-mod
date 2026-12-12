@@ -4,9 +4,9 @@ import { EMPTY, hitRate, merge, parseEntry, readSettings, rows } from './format'
 import type { Run } from './format'
 import { CASES } from './parity.fixtures'
 
-/** Runs as [text, sgr] pairs, adjacent runs of one color merged, as the fixtures hold the command's rows. */
+/** Runs as [text, sgr] pairs, adjacent runs of one color merged, as the fixtures hold the command's rows (a run to copy is text like any other). */
 function merged(runs: readonly Run[]): [string, string][] {
-  return merge(runs).map(run => [run.text, run.sgr ?? ''])
+  return merge(runs.map(({ text, sgr }) => ({ text, sgr }))).map(run => [run.text, run.sgr ?? ''])
 }
 
 for (const c of CASES) {

@@ -30,9 +30,17 @@ export type Section = (typeof SECTIONS)[number]
 export const CONTEXT_WINDOWS = ['400k', '200k', 'model'] as const
 export type ContextWindow = (typeof CONTEXT_WINDOWS)[number]
 
+/** Where the rows can be drawn, each with its own switch (`show_in_<surface>`). */
+export const SURFACES = ['terminal', 'desktop', 'vscode'] as const
+export type DrawSurface = (typeof SURFACES)[number]
+
 export type Settings = {
   contextWindow: ContextWindow
   shown: Readonly<Record<Section, boolean>>
+  /** Where the rows are drawn. */
+  drawnOn: Readonly<Record<DrawSurface, boolean>>
+  /** `update_every_second`: the time counts seconds. Off, it moves with each message, as the command's does. */
+  isLive: boolean
 }
 
 export const EMPTY: Snapshot = {
@@ -74,7 +82,19 @@ function flag(value: unknown, fallback: boolean): boolean {
 export function readSettings(options: Readonly<Record<string, unknown>>): Settings {
   const shown = {} as Record<Section, boolean>
   for (const section of SECTIONS) shown[section] = flag(options[`show_${section}`], true)
-  return { contextWindow: pick(options.context_window, CONTEXT_WINDOWS, '400k'), shown }
+  const drawnOn = {} as Record<DrawSurface, boolean>
+  for (const surface of SURFACES) drawnOn[surface] = flag(options[`show_in_${surface}`], true)
+  return {
+    contextWindow: pick(options.context_window, CONTEXT_WINDOWS, '400k'),
+    shown,
+    drawnOn,
+    isLive: flag(options.update_every_second, false),
+  }
+}
+
+/** Whether the settings draw the rows on `surface`; a surface with no switch (a phone) draws none. */
+export function isDrawnOn(set: Settings, surface: string): boolean {
+  return (SURFACES as readonly string[]).includes(surface) && set.drawnOn[surface as DrawSurface]
 }
 
 // ---------------------------------------------------------------- numbers
@@ -139,6 +159,86 @@ export function hitRate(usage: Usage): number | null {
 /** Thinking is on unless the settings switch it off or `MAX_THINKING_TOKENS` is 0. */
 export function thinkingOn(alwaysThinkingEnabled: unknown, maxThinkingTokens: string | undefined): boolean {
   return alwaysThinkingEnabled !== false && maxThinkingTokens?.trim() !== '0'
+}
+
+// ---------------------------------------------------------------- settings
+
+/** The five effort levels, lowest first. */
+const LEVEL_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+/** A level `/effort <level>` and the settings take. */
+export const LEVELS = /^(low|medium|high|xhigh|max)$/
+/** `/effort auto` and `unset`, and the same values of CLAUDE_CODE_EFFORT_LEVEL: no level, so the model's default. */
+export const DEFAULT_LEVELS = /^(auto|unset)$/
+
+/** The settings keys and the variables that change what the rows show, as last read. */
+export type Sources = {
+  autoCompactWindow: unknown
+  alwaysThinkingEnabled: unknown
+  modelSettings: unknown
+  effortLevel: unknown
+  maxEffortLevel: unknown
+  /** CLAUDE_CODE_EFFORT_LEVEL */
+  effortVar: string | undefined
+  /** CLAUDE_CODE_AUTO_COMPACT_WINDOW */
+  windowVar: string | undefined
+  /** MAX_THINKING_TOKENS */
+  thinkingVar: string | undefined
+}
+
+export const NO_SOURCES: Sources = {
+  autoCompactWindow: undefined,
+  alwaysThinkingEnabled: undefined,
+  modelSettings: undefined,
+  effortLevel: undefined,
+  maxEffortLevel: undefined,
+  effortVar: undefined,
+  windowVar: undefined,
+  thinkingVar: undefined,
+}
+
+/** The auto-compact window as the variable and the settings name it. */
+export function windowsOf(src: Sources): Windows {
+  const setting = src.autoCompactWindow
+  return { env: src.windowVar, settings: typeof setting === 'number' ? String(setting) : typeof setting === 'string' ? setting : undefined }
+}
+
+export function thinkingOf(src: Sources): boolean {
+  return thinkingOn(src.alwaysThinkingEnabled, src.thinkingVar)
+}
+
+/** A level held under `maxEffortLevel`, as Claude Code holds what it sends. A level or a cap it does not know passes as it is. */
+export function capEffort(level: string | null, cap: unknown): string | null {
+  if (level === null || typeof cap !== 'string') return level
+  const at = (LEVEL_ORDER as readonly string[]).indexOf(level)
+  const top = (LEVEL_ORDER as readonly string[]).indexOf(cap.trim().toLowerCase())
+  return at < 0 || top < 0 || at <= top ? level : (LEVEL_ORDER[top] ?? level)
+}
+
+/** The level CLAUDE_CODE_EFFORT_LEVEL names, which Claude Code puts over /effort; null for none, `auto` or `unset`. */
+export function effortVarLevel(src: Sources): string | null {
+  const value = src.effortVar?.trim().toLowerCase()
+  return value !== undefined && LEVELS.test(value) ? value : null
+}
+
+/**
+ * The effort the settings name, under `maxEffortLevel`: CLAUDE_CODE_EFFORT_LEVEL, else the model's own
+ * setting (under the first of its names that has one), else `effortLevel`. Null where they name none:
+ * the variable at `auto` or `unset`, or no setting, so the model's default runs.
+ */
+export function settingsEffortOf(src: Sources, names: readonly (string | null)[]): string | null {
+  const fromVar = src.effortVar?.trim().toLowerCase()
+  if (fromVar !== undefined && fromVar !== '') return LEVELS.test(fromVar) ? capEffort(fromVar, src.maxEffortLevel) : null
+  const table = src.modelSettings
+  if (typeof table === 'object' && table !== null) {
+    const byName = table as Record<string, unknown>
+    for (const name of names) {
+      if (name === null) continue
+      const own = byName[name] ?? byName[name.replace(/\[1m\]$/i, '')]
+      const level = typeof own === 'object' && own !== null ? (own as { effortLevel?: unknown }).effortLevel : undefined
+      if (typeof level === 'string') return capEffort(level, src.maxEffortLevel)
+    }
+  }
+  return typeof src.effortLevel === 'string' ? capEffort(src.effortLevel, src.maxEffortLevel) : null
 }
 
 /**
@@ -323,8 +423,14 @@ export function afterCompact(s: Snapshot, usage: UsageNow | null): Snapshot {
 
 // ---------------------------------------------------------------- runs
 
-/** A run of text and its SGR parameters (`36`, `1;31`, `38;2;r;g;b`); none is the default color. */
-export type Run = { text: string; sgr?: string }
+/** What a click on a run copies in the desktop app and VS Code: the session's name, or its Remote Control id. */
+export type CopyTarget = 'session' | 'bridge'
+
+/**
+ * A run of text and its SGR parameters (`36`, `1;31`, `38;2;r;g;b`); none is
+ * the default color. `copy` is the text a click copies, and `target` what it is.
+ */
+export type Run = { text: string; sgr?: string; copy?: string; target?: CopyTarget }
 export type Rows = [Run[], Run[]]
 
 const CYAN = '36'
@@ -694,20 +800,27 @@ export function rows(s: Snapshot, set: Settings, windows: Windows): Rows {
     else if (s.agent !== null && s.agent !== '') line2.push([{ text: `⚙ ${s.agent}`, sgr: YELLOW }])
   }
   if (on.session && s.peerName !== null && s.peerName !== '') {
-    const bridge = on.bridge && s.bridgeId !== null ? ` · bridge:${s.bridgeId}` : ''
-    line2.push([{ text: `⇄ ${s.peerName}${bridge}`, sgr: GRAY }])
+    const session: Run[] = [{ text: `⇄ ${s.peerName}`, sgr: GRAY, copy: s.peerName, target: 'session' }]
+    if (on.bridge && s.bridgeId !== null) {
+      session.push({ text: ' · ', sgr: GRAY }, { text: `bridge:${s.bridgeId}`, sgr: GRAY, copy: s.bridgeId, target: 'bridge' })
+    }
+    line2.push(session)
   }
 
   return [joined(line1, SEPARATOR), joined(line2, SEPARATOR)]
 }
 
-/** Adjacent runs of one color joined, empty runs dropped: the bar's empty cells become one run. */
+/**
+ * Adjacent runs of one color joined, empty runs dropped: the bar's empty cells
+ * become one run. A run a click copies stays apart from its neighbors.
+ */
 export function merge(runs: readonly Run[]): Run[] {
   const out: Run[] = []
   for (const run of runs) {
     if (run.text === '') continue
     const last = out[out.length - 1]
-    if (last !== undefined && last.sgr === run.sgr) out[out.length - 1] = { ...last, text: last.text + run.text }
+    const isJoined = last !== undefined && last.sgr === run.sgr && last.copy === undefined && run.copy === undefined
+    if (isJoined) out[out.length - 1] = { ...last, text: last.text + run.text }
     else out.push(run)
   }
   return out
@@ -715,6 +828,37 @@ export function merge(runs: readonly Run[]): Run[] {
 
 export function plain(runs: readonly Run[]): string {
   return runs.map(run => run.text).join('')
+}
+
+/**
+ * Control characters, the line and paragraph separators, and the marks that reorder text from right to
+ * left: a folder, a branch or a session name may hold them, and a row shows none.
+ */
+const UNSAFE = /[\p{Cc}\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu
+
+/** A run's text with nothing that could break the row or reorder what it shows. */
+export function safeText(text: string): string {
+  return text.replace(UNSAFE, '')
+}
+
+/** A row as the command writes it to the terminal: each color's run between its SGR code and a reset. */
+export function ansi(runs: readonly Run[]): string {
+  return merge(runs.map(({ text, sgr }) => ({ text: safeText(text), sgr })))
+    .map(run => (run.sgr === undefined ? run.text : `\u001b[${run.sgr}m${run.text}\u001b[0m`))
+    .join('')
+}
+
+/**
+ * The terminal's status line: the statusLine command's rows, then the mod's
+ * under them. Null leaves the command's output as it is: the mod has no rows,
+ * or both do not fit in `maxRows` (the command's rows are never cut).
+ */
+export function statusText(command: string | null, mine: readonly string[], maxRows: number): string | null {
+  if (mine.length === 0) return null
+  const theirs = (command ?? '').replace(/[\r\n]+$/, '')
+  if (theirs === '') return maxRows > 0 ? mine.slice(0, maxRows).join('\n') : null
+  const lines = theirs.split(/\r?\n/)
+  return lines.length + mine.length <= maxRows ? [...lines, ...mine].join('\n') : null
 }
 
 export type GuiStyle = { color?: string; weight?: 'bold'; dimColor?: boolean }
@@ -757,13 +901,30 @@ function thousands(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
 
+const SURFACE_NAMES: Readonly<Record<DrawSurface, string>> = {
+  terminal: 'the terminal',
+  desktop: 'the desktop app',
+  vscode: 'VS Code',
+}
+
 export function report(s: Snapshot, set: Settings, windows: Windows, notes: Notes): string {
   const [one, two] = rows(s, set, windows)
   const lines: string[] = []
-  lines.push('What the desktop app and VS Code show above the prompt (a terminal keeps your statusLine command):')
+  lines.push('The two rows (in a terminal under your statusLine command\'s rows, in the apps above the prompt):')
   lines.push(`  ${plain(one) || '(nothing in row 1)'}`)
   lines.push(`  ${plain(two) || '(nothing in row 2)'}`)
   lines.push('')
+  const where = SURFACES.filter(surface => set.drawnOn[surface]).map(surface => SURFACE_NAMES[surface])
+  lines.push(
+    where.length === 0
+      ? 'Drawn in: nowhere, as show_in_terminal, show_in_desktop and show_in_vscode are off.'
+      : `Drawn in: ${where.join(', ')}.`,
+  )
+  lines.push(
+    set.isLive
+      ? 'The time moves every second (update_every_second is on).'
+      : "The time moves with each message, as the command's does (update_every_second is off).",
+  )
 
   const denom = denominator(set.contextWindow, s.window, windows)
   const named: Record<Denominator['source'], string> = {
@@ -784,6 +945,9 @@ export function report(s: Snapshot, set: Settings, windows: Windows, notes: Note
 
   const off = SECTIONS.filter(section => !set.shown[section])
   lines.push(`Hidden sections: ${off.length === 0 ? 'none' : off.join(', ')}.`)
-  lines.push('Settings: /config in a terminal, or /config statusline-mod.show_<section>=false in the desktop app.')
+  lines.push(
+    'Settings: /config in a terminal, or /config statusline-mod.<option>=<value> in the desktop app: ' +
+      'show_<section>, show_in_terminal, show_in_desktop, show_in_vscode, update_every_second, context_window.',
+  )
   return lines.join('\n')
 }

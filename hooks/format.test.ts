@@ -3,7 +3,15 @@ import { expect, test } from 'claude-code/testing'
 import type { Snapshot } from '../types'
 import {
   EMPTY,
+  NO_SOURCES,
+  capEffort,
+  effortVarLevel,
+  safeText,
+  settingsEffortOf,
+  thinkingOf,
+  windowsOf,
   afterCompact,
+  ansi,
   afterLateKept,
   afterLoad,
   bar,
@@ -19,6 +27,7 @@ import {
   foldersUp,
   guiStyle,
   hitRate,
+  merge,
   keptValue,
   loadKind,
   modelName,
@@ -36,6 +45,7 @@ import {
   resumeNote,
   rows,
   sizeLabel,
+  statusText,
   thinkingOn,
   validBridgeId,
   withUsage,
@@ -345,4 +355,102 @@ test('a kept value: three whole counts or nothing', () => {
     { added: 1, removed: 0, elapsedMs: -5 },
   ]
   for (const value of bad) expect(keptValue(value)).toBeNull()
+})
+
+test('settings: the rows are drawn on every surface by default; the time moves with each message unless update_every_second', () => {
+  const d = readSettings({})
+  expect(d.drawnOn).toEqual({ terminal: true, desktop: true, vscode: true })
+  expect(d.isLive).toBe(false)
+  const s = readSettings({ show_in_terminal: false, show_in_vscode: 'false', update_every_second: true })
+  expect(s.drawnOn).toEqual({ terminal: false, desktop: true, vscode: false })
+  expect(s.isLive).toBe(true)
+})
+
+test('the terminal text: each run in its SGR color with a reset, as the command writes it; control characters dropped', () => {
+  expect(ansi([{ text: '◆', sgr: '38;2;114;102;234' }, { text: ' ' }, { text: 'Opus 5.5', sgr: '36' }])).toBe('\u001b[38;2;114;102;234m◆\u001b[0m \u001b[36mOpus 5.5\u001b[0m')
+  // A run to copy joins its neighbors of one color: the terminal has no button.
+  expect(ansi([{ text: '⇄ demo', sgr: '90', copy: 'demo' }, { text: ' · ', sgr: '90' }])).toBe('\u001b[90m⇄ demo · \u001b[0m')
+  // A folder name can hold escape sequences on some systems: none reaches the terminal.
+  expect(ansi([{ text: 'a\u001b]8;;http://x\u0007b', sgr: '34' }])).toBe('\u001b[34ma]8;;http://xb\u001b[0m')
+  expect(ansi([])).toBe('')
+})
+
+test('text from a file loses the characters that reorder or hide what follows it', () => {
+  expect(safeText('a\u202eb\u2066c\u200fd\u061ce\u2028f\u0007g')).toBe('abcdefg')
+  expect(ansi([{ text: 'x\u202ey', sgr: '34' }])).toBe('\u001b[34mxy\u001b[0m')
+})
+
+test('effort from the settings: the variable, then the model setting, then effortLevel; held under maxEffortLevel', () => {
+  const src = { ...NO_SOURCES, effortLevel: 'xhigh', modelSettings: { 'claude-opus-5-5': { effortLevel: 'max' }, sonnet: { effortLevel: 'low' } } }
+  expect(settingsEffortOf(src, ['claude-opus-5-5'])).toBe('max')
+  // A model chosen with [1m] takes the setting of its name without it.
+  expect(settingsEffortOf(src, ['claude-opus-5-5[1m]'])).toBe('max')
+  expect(settingsEffortOf(src, [null, 'sonnet'])).toBe('low')
+  expect(settingsEffortOf(src, ['claude-haiku-5-5'])).toBe('xhigh')
+  expect(settingsEffortOf({ ...src, maxEffortLevel: 'high' }, ['claude-opus-5-5'])).toBe('high')
+  // The variable stands over the settings; auto, unset and an unknown value name no level.
+  expect(settingsEffortOf({ ...src, effortVar: ' MEDIUM ' }, ['claude-opus-5-5'])).toBe('medium')
+  expect(settingsEffortOf({ ...src, effortVar: 'max', maxEffortLevel: 'high' }, ['claude-opus-5-5'])).toBe('high')
+  expect(settingsEffortOf({ ...src, effortVar: 'auto' }, ['claude-opus-5-5'])).toBe(null)
+  expect(settingsEffortOf({ ...src, effortVar: 'unset' }, ['claude-opus-5-5'])).toBe(null)
+  expect(settingsEffortOf({ ...src, effortVar: 'turbo' }, ['claude-opus-5-5'])).toBe(null)
+  expect(settingsEffortOf({ ...src, effortVar: '' }, ['claude-opus-5-5'])).toBe('max')
+  expect(settingsEffortOf(NO_SOURCES, ['claude-opus-5-5'])).toBe(null)
+  expect(effortVarLevel({ ...NO_SOURCES, effortVar: 'High' })).toBe('high')
+  expect(effortVarLevel({ ...NO_SOURCES, effortVar: 'auto' })).toBe(null)
+})
+
+test('maxEffortLevel: a level above it drops to it; a level or a cap it does not know passes', () => {
+  expect(capEffort('max', 'high')).toBe('high')
+  expect(capEffort('low', 'high')).toBe('low')
+  expect(capEffort('high', 'high')).toBe('high')
+  expect(capEffort('max', ' XHIGH ')).toBe('xhigh')
+  expect(capEffort('turbo', 'high')).toBe('turbo')
+  expect(capEffort('max', 'huge')).toBe('max')
+  expect(capEffort('max', undefined)).toBe('max')
+  expect(capEffort(null, 'high')).toBe(null)
+})
+
+test('the window and thinking from the sources', () => {
+  expect(windowsOf({ ...NO_SOURCES, autoCompactWindow: 200000, windowVar: '300000' })).toEqual({ env: '300000', settings: '200000' })
+  expect(windowsOf({ ...NO_SOURCES, autoCompactWindow: { size: 1 } })).toEqual({ env: undefined, settings: undefined })
+  expect(thinkingOf(NO_SOURCES)).toBe(true)
+  expect(thinkingOf({ ...NO_SOURCES, alwaysThinkingEnabled: false })).toBe(false)
+  expect(thinkingOf({ ...NO_SOURCES, thinkingVar: ' 0 ' })).toBe(false)
+})
+
+test('the terminal status line: the command keeps its rows, the mod adds its own under them; too few rows leave the command whole', () => {
+  const mine = ['M1', 'M2']
+  expect(statusText('C1\nC2\n', mine, 5)).toBe('C1\nC2\nM1\nM2')
+  expect(statusText('C1\r\nC2', mine, 5)).toBe('C1\nC2\nM1\nM2')
+  expect(statusText(null, mine, 5)).toBe('M1\nM2')
+  expect(statusText('', mine, 5)).toBe('M1\nM2')
+  // Four rows do not fit in three: the command's two stay as they are, the mod's are left out.
+  expect(statusText('C1\nC2', mine, 3)).toBeNull()
+  // With no command, the mod's rows are cut at what fits.
+  expect(statusText(null, mine, 1)).toBe('M1')
+  expect(statusText(null, mine, 0)).toBeNull()
+  // No rows of the mod: the command's output goes on unchanged.
+  expect(statusText('C1', [], 5)).toBeNull()
+})
+
+test('the session name and the Remote Control id are marked to copy; nothing else is', () => {
+  const [one, two] = rows({ ...SNAP, peerName: 'demo', bridgeId: 'session_01DEMO' }, readSettings({}), {})
+  expect(one.some(run => run.copy !== undefined)).toBe(false)
+  expect(two.filter(run => run.copy !== undefined).map(run => [run.text, run.copy])).toEqual([
+    ['⇄ demo', 'demo'],
+    ['bridge:session_01DEMO', 'session_01DEMO'],
+  ])
+  expect(plain(two)).toContain('⇄ demo · bridge:session_01DEMO')
+  // merge keeps a run to copy apart from its neighbors of the same color.
+  expect(merge(two).filter(run => run.copy !== undefined)).toHaveLength(2)
+})
+
+test('/statusline-mod: where the rows are drawn and how the time moves', () => {
+  const notes = { git: 'main', session: 'demo', effort: 'max', thinking: 'on', time: 'counted from the session start' }
+  const off = report(SNAP, readSettings({ show_in_terminal: false }), {}, notes)
+  expect(off).toContain('Drawn in: the desktop app, VS Code.')
+  expect(off).toContain('The time moves with each message')
+  expect(report(SNAP, readSettings({ update_every_second: true }), {}, notes)).toContain('The time moves every second')
+  expect(report(SNAP, readSettings({ show_in_terminal: false, show_in_desktop: false, show_in_vscode: false }), {}, notes)).toContain('Drawn in: nowhere')
 })

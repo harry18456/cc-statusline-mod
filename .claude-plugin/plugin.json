@@ -1,8 +1,8 @@
 {
   "name": "statusline-mod",
   "displayName": "Status line mod",
-  "version": "0.2.0",
-  "description": "The two rows of the claude-code-statusline command, in the Claude desktop app and VS Code: model and effort, context bar, cost and cache hit rate, session time, 5-hour and 7-day limits with pace and reset countdowns; git branch, lines changed, folder, agent or worktree, session name and Remote Control id. They are drawn above the prompt, with the command's colors and symbols. A terminal keeps its own statusLine command: this mod draws nothing there. Each section has its own switch in /config, named as the command's --hide names it. /statusline-mod shows the rows and where each value comes from.",
+  "version": "0.3.0",
+  "description": "The two rows of the claude-code-statusline command, in the terminal, the Claude desktop app and VS Code: model and effort, context bar, cost and cache hit rate, session time, 5-hour and 7-day limits with pace and reset countdowns; git branch, lines changed, folder, agent or worktree, session name and Remote Control id. With the command's colors and symbols: in a terminal under your statusLine command's rows (or alone, with no command), in the apps above the prompt, where a click on the session name or the Remote Control id copies it. Each surface and each section has its own switch in /config, the sections named as the command's --hide names them. /statusline-mod shows the rows and where each value comes from.",
   "author": {
     "name": "harry18456",
     "url": "https://github.com/harry18456"
@@ -23,6 +23,30 @@
   ],
   "types": "./types/index.d.ts",
   "userConfig": {
+    "show_in_terminal": {
+      "type": "boolean",
+      "title": "Draw in the terminal",
+      "description": "The two rows under the prompt, after your statusLine command's rows. Off: the terminal shows your command's output alone.",
+      "default": true
+    },
+    "show_in_desktop": {
+      "type": "boolean",
+      "title": "Draw in the desktop app",
+      "description": "The two rows above the prompt in the Code tab.",
+      "default": true
+    },
+    "show_in_vscode": {
+      "type": "boolean",
+      "title": "Draw in VS Code",
+      "description": "The two rows above the prompt in the Claude Code panel.",
+      "default": true
+    },
+    "update_every_second": {
+      "type": "boolean",
+      "title": "Count the time every second",
+      "description": "Off: the time moves with each message, as the statusLine command's does, and the rows stay still between messages, so the desktop app lets you select them. On: about 1 % of one CPU core more per session.",
+      "default": false
+    },
     "context_window": {
       "type": "string",
       "title": "Context % measured against",

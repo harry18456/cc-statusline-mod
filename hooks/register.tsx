@@ -3,14 +3,21 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { Kept, Snapshot } from '../types'
 import {
+  DEFAULT_LEVELS,
   EMPTY,
+  LEVELS,
+  NO_SOURCES,
   afterCompact,
+  ansi,
   afterLateKept,
   afterLoad,
+  capEffort,
   claudeWorktree,
+  effortVarLevel,
   foldersUp,
   guiStyle,
   hitRate,
+  isDrawnOn,
   keptValue,
   loadKind,
   merge,
@@ -23,21 +30,31 @@ import {
   resumeFrom,
   resumeNote,
   rows,
-  thinkingOn,
+  safeText,
+  settingsEffortOf,
+  statusText,
+  thinkingOf,
   toLimits,
+  windowsOf,
   withUsage,
 } from './format'
-import type { Notes, Registered, Run, Settings, UsageNow, Windows } from './format'
+import type { CopyTarget, Notes, Registered, Run, Settings, Sources, UsageNow, Windows } from './format'
 
 const COMMAND = 'statusline-mod'
-/** The duration counts seconds, as the command's `4m43s` does. */
+/** With update_every_second, the duration counts seconds. */
 const TICK_MS = 1_000
 /** During a turn, git and the session list are read at most this often: the command caches git for 5 seconds. */
 const REFRESH_GAP_MS = 5_000
-/** While the desktop app or VS Code is attached, the clock reads the session list this often: the app names a session after its first reply, and a person can rename it. */
+/**
+ * While the desktop app or VS Code draws the rows, the clock reads the session list and the settings this
+ * often: the app names a session after its first reply, and /rc adds the Remote Control id once it connects.
+ * A terminal reads them on the events, as the command does.
+ */
 const NAME_GAP_MS = 10_000
-/** Where the rows are drawn: a terminal keeps the person's own statusLine command. */
-const DRAWN_ON: ReadonlySet<string> = new Set(['desktop', 'vscode'])
+/** After the settings change, the read waits this long, for the change to land: a burst of changes makes one read. */
+const SETTLE_MS = 300
+/** What a toast calls each run a click copies. */
+const COPY_NAMES: Readonly<Record<CopyTarget, string>> = { session: 'the session name', bridge: 'the Remote Control id' }
 
 // Change the shape tag when a field of Snapshot changes its meaning or type: a
 // reload then starts from EMPTY instead of reading what the older code stored.
@@ -60,12 +77,36 @@ let refreshing: Promise<void> | null = null
 let isAgainAsked = false
 let lastRefresh = Number.NEGATIVE_INFINITY
 let lastNameRead = Number.NEGATIVE_INFINITY
-let isNameReading = false
-/** The model the main loop's latest request used, and whether a reply has named the effort yet. */
+/** The read of the session list in progress; a call during it asks for one more, clock-only if every caller was. */
+let sessionReading: Promise<void> | null = null
+let isSessionAgain = false
+let isSessionAgainClockOnly = true
+/** The session list files as last read, by path: a file whose time and size stay the same is not read again. */
+let listCache = new Map<string, { mtimeMs: number; size: number; text: string }>()
+/** The model the main loop's latest request used (or a switch chose since), and whether a reply has named the effort yet. */
 let requestedModel: string | null = null
 let hasReplied = false
-/** The effort of the main loop's latest reply: a /clear's empty snapshot takes it again. */
+/** The effort of the main loop's latest reply, or of a change to the settings since: a /clear's empty snapshot takes it again. */
 let lastEffort: string | null = null
+/** The level a person chose with /effort since the latest reply, or null. */
+let effortChoice: string | null = null
+/** settingsEffortOf when the rows last took an effort (a reply, a choice, a change); undefined before the first. */
+let settingsSeen: string | null | undefined = undefined
+/** The settings keys and variables as last read: a request reads them here, with no read of its own. */
+let sources: Sources = NO_SOURCES
+/** A read after a change to the settings is waiting for the change to land: the changes meanwhile join it. */
+let isReadScheduled = false
+/**
+ * Raised by each event that sets the model or the effort (a reply, a switch, /effort): a read that began
+ * before one leaves that value as the event set it.
+ */
+let modelGen = 0
+let effortGen = 0
+/** Set once start() has taken what the snapshot held: no read writes before, as a reload's snapshot is the reply's. */
+let isStarted = false
+/** Whether an attached surface draws the rows, and whether one of them is an app; with none (`claude -p`), the events read nothing. */
+let isShownAnywhere = false
+let isAppDrawn = false
 /** The agent the session runs as (`--agent`), read at the start. */
 let agentType: string | null = null
 /** The kept value the engine brought back for this conversation (a resume or a fork), or null; a load forgets it. */
@@ -124,15 +165,23 @@ function sameValues(a: Snapshot, b: Snapshot): boolean {
 
 /**
  * Applies `edit` to the snapshot. It writes, and so redraws, only when a value
- * or the drawn rows change; a newer time alone is kept here until then.
+ * or the drawn rows change; a newer time alone is kept here until then. A
+ * change the clock alone asks for (`isClockOnly`) leaves the time where the
+ * last event left it, unless update_every_second is on: the command's time
+ * moves with each message, and a redraw ends a selection in the desktop app.
  * Resolves the snapshot it left, or null when it failed. Never throws: a
  * status line must not fail a turn.
  */
-async function change($: EngineInterface, edit: (s: Snapshot, now: number) => Snapshot): Promise<Snapshot | null> {
+async function change(
+  $: EngineInterface,
+  edit: (s: Snapshot, now: number) => Snapshot,
+  isClockOnly = false,
+): Promise<Snapshot | null> {
   try {
     const now = await $.clock.now()
+    const stamp = (s: Snapshot) => (isClockOnly && !settings.isLive && s.now !== null ? s.now : Math.max(s.now ?? 0, now))
     if (isSynced) {
-      const next = { ...edit(current, now), now: Math.max(current.now ?? 0, now) }
+      const next = { ...edit(current, now), now: stamp(current) }
       if (sameValues(next, current) && drawnKey(next) === drawnKey(current)) {
         current = next
         return next
@@ -141,7 +190,7 @@ async function change($: EngineInterface, edit: (s: Snapshot, now: number) => Sn
     // What this write landed: a hook's write that overlaps it runs its edit again on top of it.
     const written = await update($, snapshot, s => {
       // The timer, measure and step hooks overlap: a late write keeps the newer time.
-      current = { ...edit(s, now), now: Math.max(s.now ?? 0, now) }
+      current = { ...edit(s, now), now: stamp(s) }
       return current
     })
     isSynced = true
@@ -208,12 +257,51 @@ async function refreshGit($: EngineInterface) {
   await change($, s => ({ ...s, cwd, projectDir, dirRoot, worktree: claudeWorktree(projectDir ?? cwd), ...found }))
 }
 
-/** Reads the session's name and Remote Control id from the session list, as the command does. Never throws. */
-async function refreshSession($: EngineInterface) {
+/**
+ * Reads the session's name and Remote Control id from the session list, as the
+ * command does, one read at a time: a call during a read asks for one more
+ * after it. `isClockOnly`: the clock asked, so the time stays. Never throws.
+ */
+async function refreshSession($: EngineInterface, isClockOnly = false): Promise<void> {
+  if (sessionReading !== null) {
+    isSessionAgain = true
+    isSessionAgainClockOnly &&= isClockOnly
+    return sessionReading
+  }
+  sessionReading = (async () => {
+    let clockOnly = isClockOnly
+    try {
+      do {
+        isSessionAgain = false
+        isSessionAgainClockOnly = true
+        await readSessionList($, clockOnly)
+        clockOnly = isSessionAgainClockOnly
+      } while (isSessionAgain)
+    } finally {
+      sessionReading = null
+    }
+  })()
+  return sessionReading
+}
+
+/** The text of one session list file: read again only when its time or size changed since the last read. */
+async function listedText($: EngineInterface, path: string, entry: { mtimeMs: number; size: number }, seen: typeof listCache) {
+  const known = listCache.get(path)
+  // A time of 0 tells nothing: such a file is read each time.
+  if (known !== undefined && entry.mtimeMs > 0 && known.mtimeMs === entry.mtimeMs && known.size === entry.size) {
+    seen.set(path, known)
+    return known.text
+  }
+  const text = await attempt<string | null>(() => $.fs.read(path), null)
+  if (text !== null) seen.set(path, { mtimeMs: entry.mtimeMs, size: entry.size, text })
+  return text
+}
+
+async function readSessionList($: EngineInterface, isClockOnly: boolean) {
   if (!settings.shown.session) {
     // The command reads no file when the section is hidden, and so shows no Remote Control id either.
     notes.session = 'not read, as the session section is hidden'
-    await change($, s => ({ ...s, peerName: null, bridgeId: null }))
+    await change($, s => ({ ...s, peerName: null, bridgeId: null }), isClockOnly)
     return
   }
   // Read each time: /clear, /resume and /branch move the session to another id.
@@ -224,6 +312,7 @@ async function refreshSession($: EngineInterface) {
   }
   let best: Registered | null = null
   let hasList = false
+  const seen: typeof listCache = new Map()
   for (const dir of configDirs) {
     const folder = joinPath(dir, 'sessions')
     const entries = await attempt(() => $.fs.list(folder), null)
@@ -231,12 +320,14 @@ async function refreshSession($: EngineInterface) {
     hasList = true
     for (const entry of entries) {
       if (entry.kind !== 'file' || !entry.name.endsWith('.json') || entry.size > 65_536) continue
-      const text = await attempt(() => $.fs.read(joinPath(folder, entry.name)), null)
+      const text = await listedText($, joinPath(folder, entry.name), entry, seen)
       const found = text === null ? null : parseEntry(text, id)
       if (found !== null && (best === null || found.updatedAt > best.updatedAt)) best = found
     }
     if (best !== null) break
   }
+  // The cache holds what this read listed: a file gone from the list drops out.
+  listCache = seen
   // The session moved on during the read (a /clear or a /resume): the read that move starts names it.
   const after = await attempt<string | null>(() => $.session.id(), null)
   if (after !== id) return
@@ -248,48 +339,182 @@ async function refreshSession($: EngineInterface) {
         : 'the session list could not be read'
   const name = best?.name ?? null
   const bridge = best?.bridge ?? null
-  await change($, s => ({ ...s, peerName: name, bridgeId: bridge }))
+  await change($, s => ({ ...s, peerName: name, bridgeId: bridge }), isClockOnly)
 }
 
-/** The auto-compact window as the settings name it now (`/config` can change it during a session). */
-async function readWindows($: EngineInterface): Promise<Windows> {
-  const env = await attempt(() => $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'), undefined)
-  const setting = await attempt(() => $.settings.read({ key: 'autoCompactWindow' }), undefined)
-  const settings = typeof setting === 'number' ? String(setting) : typeof setting === 'string' ? setting : undefined
-  return { env, settings }
+/**
+ * Reads the settings keys and the variables that change the rows: the window, thinking and the effort.
+ * Claude Code holds the settings in memory, so this reads no file. A read that fails keeps the last
+ * value. Never throws.
+ */
+async function readSources($: EngineInterface): Promise<Sources> {
+  const last = sources
+  return {
+    autoCompactWindow: await attempt(() => $.settings.read({ key: 'autoCompactWindow' }), last.autoCompactWindow),
+    alwaysThinkingEnabled: await attempt(() => $.settings.read({ key: 'alwaysThinkingEnabled' }), last.alwaysThinkingEnabled),
+    modelSettings: await attempt(() => $.settings.read({ key: 'modelSettings' }), last.modelSettings),
+    effortLevel: await attempt(() => $.settings.read({ key: 'effortLevel' }), last.effortLevel),
+    maxEffortLevel: await attempt(() => $.settings.read({ key: 'maxEffortLevel' }), last.maxEffortLevel),
+    effortVar: await attempt(() => $.env.get('CLAUDE_CODE_EFFORT_LEVEL'), last.effortVar),
+    windowVar: await attempt(() => $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'), last.windowVar),
+    thinkingVar: await attempt(() => $.env.get('MAX_THINKING_TOKENS'), last.thinkingVar),
+  }
 }
 
-/** Thinking as the settings set it now (`/config` can switch it during a session). */
-async function readThinking($: EngineInterface): Promise<boolean> {
-  const setting = await attempt(() => $.settings.read({ key: 'alwaysThinkingEnabled' }), undefined)
-  const budget = await attempt(() => $.env.get('MAX_THINKING_TOKENS'), undefined)
-  const thinking = thinkingOn(setting, budget)
+/** Thinking as the sources set it, with its note. */
+function thinkingNow(): boolean {
+  const thinking = thinkingOf(sources)
   notes.thinking = thinking ? 'on' : 'off (alwaysThinkingEnabled is false, or MAX_THINKING_TOKENS is 0)'
   return thinking
 }
 
-/** The effort before the first reply: CLAUDE_CODE_EFFORT_LEVEL, else the model's own setting, else `effortLevel`. */
-async function settingsEffort($: EngineInterface, model: string | null): Promise<string | null> {
-  const fromEnv = (await attempt(() => $.env.get('CLAUDE_CODE_EFFORT_LEVEL'), undefined))?.trim().toLowerCase()
-  if (fromEnv !== undefined && fromEnv !== '') return fromEnv
-  const perModel = await attempt(() => $.settings.read({ key: 'modelSettings' }), undefined)
-  if (model !== null && typeof perModel === 'object' && perModel !== null) {
-    const table = perModel as Record<string, unknown>
-    const own = table[model] ?? table[model.replace(/\[1m\]$/i, '')]
-    const level = typeof own === 'object' && own !== null ? (own as { effortLevel?: unknown }).effortLevel : undefined
-    if (typeof level === 'string') return level
-  }
-  const level = await attempt(() => $.settings.read({ key: 'effortLevel' }), undefined)
-  return typeof level === 'string' ? level : null
+/** What /model shows (an id, or an alias such as `opus`), and the model's names: the id the rows name, then that. */
+async function modelNames($: EngineInterface): Promise<{ configured: string | null; names: (string | null)[] }> {
+  const configured = await attempt<string | null>(() => $.session.model(), null)
+  return { configured, names: [pickModel(configured, requestedModel), configured] }
 }
 
-/** One read of everything outside the session's own events. Never throws. */
+/**
+ * The effort the rows show, from the sources as last read: before the first reply the settings', after
+ * it the latest reply's. A change to the settings since (alt+P's picker, /effort, /config, an edit, a
+ * switch to a model with an effort of its own) or an /effort choice shows until the next reply; a
+ * setting taken away shows none, as the model's default runs and a mod learns it from the next reply.
+ */
+function currentEffort(names: readonly (string | null)[]): string | null {
+  const fromSettings = settingsEffortOf(sources, names)
+  if (settingsSeen !== undefined && fromSettings !== settingsSeen) {
+    settingsSeen = fromSettings
+    effortChoice = null
+    lastEffort = fromSettings
+    notes.effort =
+      fromSettings === null
+        ? "none: the settings name no level now, so the model's default runs until a reply names it"
+        : `${fromSettings}, from the settings after a change`
+    return fromSettings
+  }
+  if (effortChoice !== null) return effortChoice
+  if (hasReplied) return lastEffort
+  notes.effort = fromSettings === null ? 'none until the first reply: the settings name no level' : `${fromSettings}, from the settings until the first reply`
+  return fromSettings
+}
+
+/**
+ * Shows what the sources set: the window, thinking and the effort. `gen`: effortGen when the read began; an
+ * event that set the effort since (a reply, /effort) leaves it as the event set it. `isClockOnly`: no
+ * message asked, so the time stays.
+ */
+async function applySwitches($: EngineInterface, isClockOnly: boolean, gen: number) {
+  windows = windowsOf(sources)
+  const thinking = thinkingNow()
+  const { names } = await modelNames($)
+  const effort = gen === effortGen ? currentEffort(names) : undefined
+  await change($, s => ({ ...s, thinking, effort: effort !== undefined && gen === effortGen ? effort : s.effort }), isClockOnly)
+}
+
+/**
+ * Reads what a person can switch with no request: the effort, thinking and the compaction window, from
+ * the settings and the environment. No file, no git, no session list. Never throws.
+ */
+async function readSwitches($: EngineInterface, isClockOnly = false) {
+  if (!isStarted) return
+  try {
+    const gen = effortGen
+    sources = await readSources($)
+    await applySwitches($, isClockOnly, gen)
+  } catch {
+    // The rows keep what they showed.
+  }
+}
+
+/**
+ * After a change to the settings (the engine merged them again, a file changed): one read once the change
+ * has landed, SETTLE_MS later, for the changes of the burst together. Never throws.
+ */
+function scheduleRead($: EngineInterface) {
+  if (isReadScheduled || !isStarted) return
+  isReadScheduled = true
+  void (async () => {
+    await attempt(() => $.clock.sleep(SETTLE_MS), undefined)
+    // A change from here on asks for a read of its own.
+    isReadScheduled = false
+    await readSwitches($, true)
+  })()
+}
+
+/**
+ * /effort <level>: the rows show the level now, held under maxEffortLevel, until the next reply or a change
+ * to the settings. /effort auto: the settings' level, or none until the next reply names the model's
+ * default. A level CLAUDE_CODE_EFFORT_LEVEL names stands over both. Never throws.
+ */
+async function chooseEffort($: EngineInterface, args: string) {
+  if (!isStarted) return
+  try {
+    const asked = args.trim().toLowerCase()
+    const before = effortGen
+    sources = await readSources($)
+    const isLevel = LEVELS.test(asked)
+    if (effortVarLevel(sources) !== null || !(isLevel || DEFAULT_LEVELS.test(asked))) {
+      // The variable over it, or no level (the picker): the settings name what follows.
+      await applySwitches($, false, before)
+      return
+    }
+    const { names } = await modelNames($)
+    effortGen += 1
+    const gen = effortGen
+    const fromSettings = settingsEffortOf(sources, names)
+    // A change to the settings counts from here: a choice Claude Code also saves shows the same level.
+    settingsSeen = fromSettings
+    let shown: string | null
+    if (isLevel) {
+      shown = capEffort(asked, sources.maxEffortLevel)
+      effortChoice = shown
+      notes.effort = shown === asked ? `${asked}, chosen with /effort` : `${shown}: /effort ${asked}, held under maxEffortLevel`
+    } else {
+      shown = fromSettings
+      effortChoice = null
+      lastEffort = fromSettings
+      notes.effort =
+        fromSettings === null
+          ? `none: /effort ${asked} runs the model's default, which the next reply names`
+          : `${fromSettings}, from the settings after /effort ${asked}`
+    }
+    await change($, s => (gen === effortGen ? { ...s, effort: shown } : s))
+  } catch {
+    // The rows keep what they showed.
+  }
+}
+
+/**
+ * A model switch on the rows: the new model, and the effort the settings give it. A reply, another switch or
+ * an /effort that came meanwhile wins. Never throws.
+ */
+async function showSwitch($: EngineInterface, gen: number) {
+  try {
+    const effortAt = effortGen
+    sources = await readSources($)
+    windows = windowsOf(sources)
+    const thinking = thinkingNow()
+    const { configured, names } = await modelNames($)
+    const effort = effortAt === effortGen ? currentEffort(names) : undefined
+    await change($, s => ({
+      ...s,
+      thinking,
+      model: gen === modelGen ? (pickModel(configured, requestedModel) ?? s.model) : s.model,
+      effort: effort !== undefined && effortAt === effortGen ? effort : s.effort,
+    }))
+  } catch {
+    // The rows keep what they showed until the next reply.
+  }
+}
+
+/** One read of everything outside the session's own events. An event that set the model or the effort meanwhile wins. Never throws. */
 async function readAll($: EngineInterface) {
-  windows = await readWindows($)
-  const thinking = await readThinking($)
-  const configured = await attempt<string | null>(() => $.session.model(), null)
-  const effort = hasReplied ? lastEffort : await settingsEffort($, configured)
-  if (!hasReplied && effort !== null) notes.effort = `${effort}, from the settings until the first reply`
+  const gens = { model: modelGen, effort: effortGen }
+  sources = await readSources($)
+  windows = windowsOf(sources)
+  const thinking = thinkingNow()
+  const { configured, names } = await modelNames($)
+  const effort = gens.effort === effortGen ? currentEffort(names) : undefined
   // A /clear goes on without session.start, from an empty snapshot: the engine's figures and what the hooks saw fill it again.
   const usage = await attempt(() => $.session.usage(), null)
   const kept = await readKept($)
@@ -297,10 +522,15 @@ async function readAll($: EngineInterface) {
     ...withUsage(startIfNew(s, usage, restored ?? kept, now), usage, now),
     thinking,
     agent: agentType,
-    model: pickModel(configured, requestedModel) ?? s.model,
-    effort: hasReplied ? lastEffort : (effort ?? s.effort),
+    model: gens.model === modelGen ? (pickModel(configured, requestedModel) ?? s.model) : s.model,
+    effort: effort !== undefined && gens.effort === effortGen ? effort : s.effort,
   }))
   await Promise.all([refreshGit($), refreshSession($), syncTimer($)])
+}
+
+/** A read an event asks for: none while no attached surface draws the rows (`claude -p`, or every surface switched off). */
+function autoRefresh($: EngineInterface, force = true) {
+  if (isShownAnywhere) void refresh($, force)
 }
 
 /**
@@ -309,6 +539,7 @@ async function readAll($: EngineInterface) {
  * REFRESH_GAP_MS of the last read does nothing. Never throws.
  */
 async function refresh($: EngineInterface, force = true): Promise<void> {
+  if (!isStarted) return
   if (refreshing !== null) {
     if (force) isAgainAsked = true
     return refreshing
@@ -337,41 +568,71 @@ async function refresh($: EngineInterface, force = true): Promise<void> {
   return refreshing
 }
 
-/** Runs the clock while the desktop app or VS Code is attached; a terminal alone needs none. */
+/**
+ * Notes which attached surfaces draw the rows, and runs the clock where one needs it: an app, for the name it
+ * gives the session; any surface, with update_every_second. A terminal alone reads on the events, as the
+ * command does, and with nothing drawn (`-p`, or every switch off) the clock stops.
+ */
 async function syncTimer($: EngineInterface) {
   // A failed read changes nothing: the clock keeps running, or stays off.
   const surfaces = await attempt<readonly string[] | null>(() => $.session.surfaces(), null)
   if (surfaces === null) return
-  const isDrawn = surfaces.some(surface => DRAWN_ON.has(surface))
-  if (!isDrawn) {
+  isShownAnywhere = surfaces.some(surface => isDrawnOn(settings, surface))
+  isAppDrawn = surfaces.some(surface => surface !== 'terminal' && isDrawnOn(settings, surface))
+  if (!isAppDrawn && !(settings.isLive && isShownAnywhere)) {
     tick?.cancel()
     tick = undefined
     return
   }
   if (tick !== undefined) return
   try {
-    // Each tick moves the time on; it writes only when a drawn row changes.
-    tick = $.clock.every(TICK_MS, () => void onTick($))
+    // update_every_second: each second moves the time on. Else each tick reads the session list and the settings.
+    // Either way a tick writes only when a drawn row changes.
+    tick = $.clock.every(settings.isLive ? TICK_MS : NAME_GAP_MS, () => void onTick($))
   } catch {
     // No timer: the rows still move on with each event.
   }
 }
 
-/** Moves the time on, and reads the session list again every NAME_GAP_MS, apart from any other read. Never throws. */
+/**
+ * With update_every_second, moves the time on. While an app draws the rows, reads the settings and the
+ * session list again every NAME_GAP_MS, apart from any other read. Never throws.
+ */
 async function onTick($: EngineInterface) {
-  await change($, s => s)
-  if (refreshing !== null || isNameReading) return
+  if (settings.isLive) await change($, s => s)
+  if (!isAppDrawn || refreshing !== null) return
   const now = await attempt<number | null>(() => $.clock.now(), null)
-  if (now === null || now - lastNameRead < NAME_GAP_MS) return
+  // Without update_every_second, each tick is NAME_GAP_MS apart.
+  if (now === null || (settings.isLive && now - lastNameRead < NAME_GAP_MS)) return
   lastNameRead = now
-  isNameReading = true
+  // The app's own picker can change the effort with no event the mod hears: the settings name it.
+  await readSwitches($, true)
+  await refreshSession($, true)
+}
+
+/** Copies a run's text on the surface the click came from, and says in a toast how it went. Never throws. */
+async function copyRun($: EngineInterface, text: string, target: CopyTarget, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']) {
+  const name = COPY_NAMES[target]
+  const copied = await attempt(() => $.ui.copy({ text, surface }), null)
+  const said =
+    copied === null ? `Could not copy ${name}` : copied.isCopied ? `Copied ${name}: ${text}` : `Could not copy ${name} (${copied.reason})`
   try {
-    await refreshSession($)
+    $.ui.toast(said)
   } catch {
-    // The rows keep the name they showed.
-  } finally {
-    isNameReading = false
+    // No toast: the copy still happened, or did not.
   }
+}
+
+/** The runs of a row in order: a group of runs drawn as one Text, or a run a click copies. */
+function pieces(runs: readonly Run[]): (Run[] | Run)[] {
+  const out: (Run[] | Run)[] = []
+  for (const run of runs) {
+    const last = out[out.length - 1]
+    if (run.copy !== undefined) out.push(run)
+    else if (Array.isArray(last)) last.push(run)
+    else out.push([run])
+  }
+  return out
 }
 
 /** The folders the command looks for the session list in: `CLAUDE_CONFIG_DIR`, then `~/.claude`. */
@@ -405,6 +666,8 @@ async function start($: EngineInterface, cwd: string) {
   const usage = await attempt(() => $.session.usage(), null)
   // A resumed conversation's kept value comes back ahead of session.start, unless hooks held it past two seconds.
   const kept = await readKept($)
+  sources = await readSources($)
+  windows = windowsOf(sources)
   await change($, (s, now) => {
     // A reload finds the time set and keeps it, and the effort and model the rows showed: the module's copies start over.
     if (s.startedAt !== null && !hasReplied && s.model !== null) {
@@ -421,9 +684,13 @@ async function start($: EngineInterface, cwd: string) {
       cwd: s.cwd ?? cwd,
     }
   })
-  // Git can take seconds in a large repository: the session does not wait for it.
-  void refresh($)
+  // From here the reads write: a reload's snapshot has given the module its reply's effort and model.
+  isStarted = true
+  // After a reload, a change to the settings counts from here.
+  if (hasReplied) settingsSeen = settingsEffortOf(sources, (await modelNames($)).names)
   await syncTimer($)
+  // Git can take seconds in a large repository: the session does not wait for it.
+  autoRefresh($)
 }
 
 export const register: Register = (on, options) => {
@@ -438,7 +705,7 @@ export const register: Register = (on, options) => {
   on('session.attach', async ($, e, next) => {
     const attached = await next(e)
     await syncTimer($)
-    void refresh($)
+    autoRefresh($)
     return attached
   })
 
@@ -473,7 +740,7 @@ export const register: Register = (on, options) => {
       if (kind === 'resume') notes.time = resumeNote(usage, value, now)
       return afterLoad(s, kind, usage, now, value, before)
     })
-    void refresh($)
+    autoRefresh($)
     return loaded
   }).catch(($, e, next) => next(e))
 
@@ -536,11 +803,22 @@ export const register: Register = (on, options) => {
       const effort = e.effort === undefined ? null : String(e.effort)
       hasReplied = true
       lastEffort = effort
+      effortChoice = null
       requestedModel = e.model
+      modelGen += 1
+      effortGen += 1
+      const gens = { model: modelGen, effort: effortGen }
       notes.effort = effort === null ? 'none on the latest reply' : `${effort}, from the latest reply`
-      const configured = await attempt<string | null>(() => $.session.model(), null)
+      const { configured, names } = await modelNames($)
+      // A change to the settings counts from this reply. The sources as last read: the request waits for no read.
+      settingsSeen = settingsEffortOf(sources, names)
       // From the first reply on, a kept value the engine brings back is a rewind's, not this start's.
-      await change($, s => ({ ...s, model: pickModel(configured, e.model), effort, isStartGuess: false }))
+      await change($, s => ({
+        ...s,
+        model: gens.model === modelGen ? pickModel(configured, e.model) : s.model,
+        effort: gens.effort === effortGen ? effort : s.effort,
+        isStartGuess: false,
+      }))
     }
     const stepped = yield* next(e)
     if (isMain) {
@@ -549,7 +827,7 @@ export const register: Register = (on, options) => {
         if (hit !== null) await change($, s => ({ ...s, cacheHit: hit }))
       }
       // A turn's edits change git: read it again, at most once in REFRESH_GAP_MS.
-      void refresh($, false)
+      autoRefresh($, false)
     }
     return stepped
   })
@@ -572,9 +850,64 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     const completed = await next(e)
     // A subagent's turn reads its own folder; the main loop's end reads the session's.
-    if (e.agentId === undefined) void refresh($)
+    if (e.agentId === undefined) autoRefresh($)
     return completed
   })
+
+  // A model switch of the main loop: alt+P's picker, /model, the /config Model row, fast mode's promotion. The
+  // rows name the new model now, as the command's do, and its effort from the settings: no file, no git. The
+  // switch goes on without waiting for the rows.
+  on('classic.PostModelSwitch', async ($, e, next) => {
+    const switched = await next(e)
+    if (e.agent_id === undefined && isStarted) {
+      requestedModel = e.to_model
+      modelGen += 1
+      void showSwitch($, modelGen)
+    }
+    return switched
+  }).catch(($, e, next) => next(e))
+
+  // A /config row of Claude Code's own (thinking, the effort, autoCompactWindow): read the settings now. The
+  // mod's own rows reload the module.
+  on('config.set', async ($, e, next) => {
+    const set = await next(e)
+    if (set.deny === undefined && e.provider.plugin === 'engine') void readSwitches($)
+    return set
+  }).catch(($, e, next) => next(e))
+
+  // The engine merges the settings again once they change (alt+P's picker saving an effort, /config, an edit):
+  // one read after the change lands, with the time left as it is. A plugin's read, this mod's too, asks for none.
+  on('settings.read', async ($, e, next) => {
+    const read = await next(e)
+    if (next.origin.plugin === 'engine') scheduleRead($)
+    return read
+  }).catch(($, e, next) => next(e))
+
+  // A settings file changed during the session: an edit, or another session's /config. The hook runs before the
+  // change applies: the read waits for it. A skill's change is no setting.
+  on('classic.ConfigChange', async ($, e, next) => {
+    const changed = await next(e)
+    if (e.source !== 'skills') scheduleRead($)
+    return changed
+  }).catch(($, e, next) => next(e))
+
+  // /effort <level> shows at once; /rename and /rc read the session list, /cd the folder and git, with no wait for
+  // the clock. The command goes on without waiting for the rows.
+  // Built-in commands that change what the rows show with no request: the effort, the name, the Remote Control id, the folder.
+  on('command.run', { command: ['effort', 'rename', 'remote-control', 'cd'] }, async ($, e, next) => {
+    const ran = await next(e)
+    if (e.command === 'effort') void chooseEffort($, e.args)
+    else if (e.command === 'cd') autoRefresh($)
+    else if (isShownAnywhere) void refreshSession($)
+    return ran
+  }).catch(($, e, next) => next(e))
+
+  // The session's folder moved (a Bash cd the session keeps, a worktree): the folder and git, now.
+  on('classic.CwdChanged', async ($, e, next) => {
+    const moved = await next(e)
+    if (e.agent_id === undefined) autoRefresh($)
+    return moved
+  }).catch(($, e, next) => next(e))
 
   on('command.run', { command: COMMAND }, async $ => {
     await refresh($)
@@ -582,26 +915,60 @@ export const register: Register = (on, options) => {
     return { text: report(current, settings, windows, notes), isTextDisplayOnly: true as const }
   }).catch(() => ({ text: 'statusline-mod: the report failed. Run /statusline-mod again.', isTextDisplayOnly: true as const }))
 
-  // The desktop app and VS Code: the two rows, above the prompt.
+  // A terminal: the two rows under the prompt, after the statusLine command's own rows.
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    if (!settings.drawnOn.terminal) return next(e)
+    const mine = rows(await read($, snapshot), settings, windows)
+      .map(ansi)
+      .filter(row => row !== '')
+    const text = statusText(e.props.text, mine, e.props.maxRows)
+    return text === null ? next(e) : next({ ...e, props: { ...e.props, text } })
+  }).catch(($, e, next) => next(e))
+
+  // The desktop app and VS Code: the two rows, above the prompt. A click on the session's name or its
+  // Remote Control id copies it: VS Code lets no one select the band, nor the desktop app while it redraws.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (!DRAWN_ON.has(e.surface) || e.props.hasSurvey) return next(e)
+    if (e.surface === 'terminal' || !isDrawnOn(settings, e.surface) || e.props.hasSurvey) return next(e)
     const drawn = rows(await read($, snapshot), settings, windows).filter(row => row.length > 0)
     if (drawn.length === 0) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
-    const runs = (row: Run[]) =>
-      merge(row).map((run, i) => (
-        <Text key={String(i)} {...guiStyle(run.sgr)}>
-          {run.text}
-        </Text>
-      ))
-    return (
-      <Box flexDirection="column">
-        {drawn.map((row, i) => (
-          <Text key={`row${i}`} mono>
-            {runs(row)}
-          </Text>
-        ))}
-      </Box>
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const runText = (run: Run, key: string) => (
+      <Text key={key} {...guiStyle(run.sgr)}>
+        {safeText(run.text)}
+      </Text>
     )
-  })
+    const row = (runs: Run[], i: number) => {
+      const parts = pieces(merge(runs))
+      const only = parts[0]
+      if (parts.length === 1 && Array.isArray(only)) {
+        return (
+          <Text key={`row${i}`} mono>
+            {only.map((run, j) => runText(run, String(j)))}
+          </Text>
+        )
+      }
+      return (
+        <Box key={`row${i}`} mono flexDirection="row" flexWrap="wrap">
+          {parts.map((part, j) => {
+            if (Array.isArray(part)) return <Text key={`part${j}`}>{part.map((run, k) => runText(run, String(k)))}</Text>
+            const { copy, target } = part
+            if (copy === undefined || target === undefined) return runText(part, `part${j}`)
+            // A card with no chrome: the desktop app draws its Box, VS Code its label; both the run's own text.
+            return (
+              <Button
+                key={`copy-${target}`}
+                plain
+                dimColor={guiStyle(part.sgr).dimColor}
+                label={safeText(part.text)}
+                onPress={press => copyRun($, copy, target, press.surface)}
+              >
+                <Box>{runText(part, 'text')}</Box>
+              </Button>
+            )
+          })}
+        </Box>
+      )
+    }
+    return <Box flexDirection="column">{drawn.map(row)}</Box>
+  }).catch(($, e, next) => next(e))
 }
