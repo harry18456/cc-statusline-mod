@@ -220,7 +220,7 @@ test('the session name and its Remote Control id are cleaned as the command clea
   expect(cleanName('  edge\tname\u200b ')).toBe('edgename')
   expect(cleanName('圖片附件')).toBe('圖片附件')
   expect(cleanName(42)).toBe('')
-  expect(validBridgeId('session_01T2adNAVs6Q')).toBe(true)
+  expect(validBridgeId('session_01DemoBridgeId')).toBe(true)
   expect(validBridgeId('bad id!')).toBe(false)
   expect(validBridgeId('x'.repeat(129))).toBe(false)
   expect(validBridgeId(undefined)).toBe(false)
