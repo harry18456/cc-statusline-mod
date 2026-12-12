@@ -46,6 +46,7 @@ The rows were checked against the command in two ways:
 | Resume an older session, not the latest one | Same: `$0.37`, `+3/-0`, and the time from that session's own end |
 | `/resume` inside the session, after a `/clear` | Same: each conversation goes on from its own time (`0m49s`, then `0m37s`) |
 | `/branch` | Same: `$0.00`, the `⚡` of the latest request, and no lines; the time starts over |
+| `/rc` (Remote Control) | Same: `· bridge:` and the id after the session name. The command shows it after the next message; `/statusline-mod` shows it at once |
 
 In the desktop app and VS Code no command runs. There, the mod's time was compared with the duration Claude Code saves when a session ends: the time the command shows after a resume. Claude Code 2.1.345, as the apps bundle it:
 
@@ -55,11 +56,13 @@ In the desktop app and VS Code no command runs. There, the mod's time was compar
 | Desktop app: fork a running session | The fork starts from the session's last end, as Claude Code's counts do: `6m58s` against `6m56s` |
 | VS Code: close the window, open the folder again 2 minutes later | VS Code resumes the conversation at once. The time goes on from the `1m6s` at the close, as Claude Code's does. The 2 minutes do not count |
 | The session name | The app names a session a few seconds after its first reply. The mod reads the session list again every 10 seconds, so the name shows within 10 seconds |
+| VS Code: `/remote-control` | The `· bridge:` id shows within a minute |
 
 ### Known differences
 
 - **Fast mode (`F`)**: never shown. A mod cannot read it.
-- **Time**: Claude Code runs the command again only when the conversation changes, so the command's time stands still between messages. The mod's time moves every second.
+- **Time**: Claude Code runs the command again only when the conversation changes, so the command's time stands still between messages. The mod's time moves every second. In a 60-second idle check, a session that drew the rows used about 1 % of one CPU core more than a terminal session.
+- **Remote Control in the desktop app**: a terminal session that you open in the desktop app after `/rc` shows its conversation, but no rows. The app draws such a session in its own view.
 - **Right after a resume**: the %, the `⚡` and the plan use, as above, until the first reply.
 - **Each close**: the mod keeps its time a moment after Claude Code saves its own, so each close adds 0.5 to 2 seconds. After many resumes, the mod's time can be a few seconds ahead.
 - **A session with no kept time**: the mod keeps the time with the conversation from 0.2.0 on. After a resume, a session from before that counts its time from the resume; the command goes on from the time at the session's end.
@@ -90,7 +93,7 @@ Row 1: model, effort, context, cost, time, plan limits. Row 2: git, lines, folde
 | `dir` | `demo-repo/src` | The project folder, then the path below it |
 | `agent` | `⚙ reviewer`, `⚙ worktree:feat-x` | The `--agent` name, and a Claude Code worktree |
 | `session` | `⇄ demo-session` | The session's name in Claude Code's session list |
-| `bridge` | `· bridge:session_01DEMO` | The Remote Control id |
+| `bridge` | `· bridge:session_01DEMO` | The Remote Control id, after `/rc` |
 
 ## When something is missing
 

@@ -46,6 +46,7 @@ VS Code，沒有 mod 與有 mod：
 | resume 較舊的 session（不是最近那個） | 相同：`$0.37`、`+3/-0`，時間從那個 session 自己結束時的值接著算 |
 | 先 `/clear`，再在 session 裡 `/resume` | 相同：每段對話都從自己的時間接著算（`0m49s`，然後 `0m37s`） |
 | `/branch` | 相同：`$0.00`、最近一次請求的 `⚡`、沒有行數；時間重新計算 |
+| `/rc`（Remote Control） | 相同：session 名稱後面加上 `· bridge:` 和 id。指令要等下一則訊息才顯示；`/statusline-mod` 馬上顯示 |
 
 Desktop app 和 VS Code 不執行指令。所以在這兩個介面，mod 的時間是和 Claude Code 在 session 結束時保存的時間比對，也就是 resume 後指令會顯示的時間。Claude Code 版本是 app 內建的 2.1.345：
 
@@ -55,11 +56,13 @@ Desktop app 和 VS Code 不執行指令。所以在這兩個介面，mod 的時�
 | Desktop app：分叉執行中的 session | 分叉從這個 session 上次結束時開始算，和 Claude Code 的數字一樣：`6m58s` 對 `6m56s` |
 | VS Code：關掉視窗，2 分鐘後再開同一個資料夾 | VS Code 會立刻 resume 這段對話。時間從關窗時的 `1m6s` 接著算，和 Claude Code 一樣。那 2 分鐘不算 |
 | session 名稱 | app 在第一次回覆後幾秒才幫 session 取名。mod 每 10 秒重讀一次 session 清單，所以名稱會在 10 秒內出現 |
+| VS Code：`/remote-control` | `· bridge:` id 在 1 分鐘內出現 |
 
 ### 已知差異
 
 - **fast 模式（`F`）**：永遠不顯示。mod 讀不到。
-- **時間**：Claude Code 只在對話有變化時重跑指令，所以指令的時間在兩則訊息之間不動。mod 的時間每秒更新。
+- **時間**：Claude Code 只在對話有變化時重跑指令，所以指令的時間在兩則訊息之間不動。mod 的時間每秒更新。閒置 60 秒的量測中，畫出兩列的 session 比終端 session 多用約 1% 的單核 CPU。
+- **在 Desktop app 打開 Remote Control session**：終端下 `/rc` 後，在 Desktop app 打開這個 session，看得到對話，但沒有兩列。app 用另一種畫面顯示這種 session。
 - **剛 resume**：%、`⚡`、方案用量如上，到第一次回覆為止。
 - **每次關閉**：mod 比 Claude Code 晚一點點保存時間，所以每關一次會多算 0.5 到 2 秒。resume 很多次之後，mod 的時間可能快幾秒。
 - **沒有保存時間的 session**：mod 從 0.2.0 起才把時間跟著對話保存。更早的 session 被 resume 後，時間從 resume 那一刻算起；指令則從那個 session 結束時的時間接著算。
@@ -90,7 +93,7 @@ Desktop app 和 VS Code 不執行指令。所以在這兩個介面，mod 的時�
 | `dir` | `demo-repo/src` | 專案資料夾，加上底下的路徑 |
 | `agent` | `⚙ reviewer`、`⚙ worktree:feat-x` | `--agent` 名稱，以及 Claude Code 的 worktree |
 | `session` | `⇄ demo-session` | session 在 Claude Code session 清單裡的名稱 |
-| `bridge` | `· bridge:session_01DEMO` | Remote Control 的 id |
+| `bridge` | `· bridge:session_01DEMO` | Remote Control 的 id，下 `/rc` 之後才有 |
 
 ## 缺少東西時
 
