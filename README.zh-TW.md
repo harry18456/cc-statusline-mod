@@ -73,6 +73,7 @@ Desktop app 和 VS Code 不執行指令。所以在這兩個介面，mod 的時�
 ### 已知差異
 
 - **fast 模式（`F`）**：永遠不顯示。mod 讀不到。
+- **alt+P 選了 Claude Code 不存的 effort**（max，或選回已存的等級）：送出下一則訊息時才顯示。見[切換時的更新](#切換時的更新)。
 - **時間**：預設情況下，mod 的時間和指令一樣，每則訊息才更新。兩邊各自在不同時間點讀時鐘，所以可能差 1 秒。打開 `update_every_second` 後，mod 的時間每秒更新：閒置 60 秒的量測中，每個 session 多用約 1% 的單核 CPU。
 - **在 Desktop app 打開 Remote Control session**：終端下 `/rc` 後，在 Desktop app 打開這個 session，看得到對話，但沒有兩列。app 用另一種畫面顯示這種 session。
 - **剛 resume**：%、`⚡`、方案用量如上，到第一次回覆為止。
@@ -115,7 +116,7 @@ Desktop app 和 VS Code 不執行指令。所以在這兩個介面，mod 的時�
 | --- | --- | --- |
 | 模型 | alt+P、`/model`、`/config` | 馬上，effort 用你的設定給新模型的值 |
 | effort | `/effort <等級>` | 馬上。設定有 `maxEffortLevel` 時不超過它，和 Claude Code 一樣 |
-| effort | alt+P 選單裡只按 ← 或 → | Claude Code 存好設定後約 0.3 秒。Desktop app 和 VS Code 另外在下一次 10 秒讀取時也會更新 |
+| effort | alt+P 選單裡只按 ← 或 → | low 到 xhigh：Claude Code 存好設定後約 0.3 秒。Desktop app 和 VS Code 另外在下一次 10 秒讀取時也會更新。max：送出下一則訊息時（見下方） |
 | thinking（`T`） | `/config` | 馬上 |
 | session 名稱 | `/rename` | 馬上 |
 | Remote Control | `/rc` | Desktop app 和 VS Code：連線完成後 10 秒內。終端：下一則訊息後，和指令一樣；`/statusline-mod` 馬上顯示 |
@@ -123,6 +124,8 @@ Desktop app 和 VS Code 不執行指令。所以在這兩個介面，mod 的時�
 | 資料夾 | Bash 裡的 `cd` | 馬上，連同分支 |
 
 下一次回覆為準：從那時起，兩列顯示請求實際用的模型和 effort。只有一種變化要等下一次回覆才顯示：換到不支援目前 effort 的模型。Claude Code 會降低這次請求的 effort，回覆後兩列才顯示降低後的值。
+
+alt+P 有兩種選法，要等你送出下一則訊息才會顯示：選 max，或選回設定裡已存的等級（例如從 max 選回 xhigh）。Claude Code 只把 max 用在這個 session，不存進設定。選回已存的等級，設定也不會變。這兩種選法，mod 都收不到事件，也沒有 API 能讀 session 目前的 effort。改用 `/effort <等級>`，兩種都會馬上顯示。
 
 `/effort auto` 會馬上顯示你的設定指定的等級。設定沒有指定等級時，兩列不顯示 effort，等下一次回覆告訴 mod 模型的預設值。
 

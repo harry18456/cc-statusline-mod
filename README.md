@@ -73,6 +73,7 @@ In the desktop app and VS Code no command runs. There, the mod's time was compar
 ### Known differences
 
 - **Fast mode (`F`)**: never shown. A mod cannot read it.
+- **alt+P effort that Claude Code does not save** (max, or back to the saved level): the mod shows it when you send the next message. See [When you switch something](#when-you-switch-something).
 - **Time**: by default the mod's time moves with each message, as the command's does. The two read the clock at their own moments, so they can be a second apart. With `update_every_second` on, the mod's time moves every second: in a 60-second idle check, that cost about 1 % of one CPU core per session.
 - **Remote Control in the desktop app**: a terminal session that you open in the desktop app after `/rc` shows its conversation, but no rows. The app draws such a session in its own view.
 - **Right after a resume**: the %, the `⚡` and the plan use, as above, until the first reply.
@@ -115,7 +116,7 @@ The rows follow what you switch during a session:
 | --- | --- | --- |
 | The model | alt+P, `/model`, `/config` | At once, with the effort your settings give the new model |
 | The effort | `/effort <level>` | At once, held under `maxEffortLevel` when your settings set one, as Claude Code holds it |
-| The effort | alt+P, with ← or → alone | About 0.3 seconds after Claude Code saves the settings. In the desktop app and VS Code, also at the next 10-second read |
+| The effort | alt+P, with ← or → alone | low to xhigh: about 0.3 seconds after Claude Code saves the settings. In the desktop app and VS Code, also at the next 10-second read. max: when you send the next message (see below) |
 | Thinking (`T`) | `/config` | At once |
 | The session name | `/rename` | At once |
 | Remote Control | `/rc` | In the desktop app and VS Code, within 10 seconds after it connects. In the terminal, after the next message, as the command shows it; `/statusline-mod` shows it at once |
@@ -123,6 +124,8 @@ The rows follow what you switch during a session:
 | The folder | `cd` in Bash | At once, with its branch |
 
 The next reply wins: from then on, the rows show the model and the effort that the request used. One change shows only after the next reply: a switch to a model that does not take the current effort. Claude Code lowers the effort for the request, and the rows show the lower effort after the reply.
+
+Two alt+P picks show only when you send the next message: max, and a level that your settings already hold (back to xhigh after max, for example). Claude Code keeps max for this session only and saves nothing. A level that the settings already hold changes nothing in them. A mod gets no event for either pick, and no call reads the session's effort. `/effort <level>` shows either at once.
 
 `/effort auto` shows the level your settings name, at once. When your settings name no level, the rows show no effort until the next reply names the model's default.
 
