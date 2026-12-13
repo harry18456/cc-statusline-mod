@@ -16,17 +16,10 @@
 
 每個介面各有一個開關：`show_in_terminal`、`show_in_desktop`、`show_in_vscode`。關掉 `show_in_terminal`，終端就只剩你的指令的兩列。在 Desktop app 和 VS Code 點 session 名稱或 Remote Control id，就會複製它，並跳出提示說明有沒有複製成功。
 
-終端，沒有 mod：指令的兩列。這張是從下一張圖的上半部裁下來的：mod 不會改動指令的兩列。
+終端，沒有 mod 與有 mod。兩個 session 都沒有 `statusLine` 指令：
 
 ![終端沒有 mod](docs/terminal-before.png)
-
-終端，有 mod 也有指令，同一個 session：上面是指令的兩列，下面是 mod 的兩列。數值相同，時間差 1 秒。
-
-![終端有 mod 也有指令](docs/terminal-both.png)
-
-終端，有 mod，沒有 `statusLine` 指令：
-
-![終端只有 mod](docs/terminal.png)
+![終端有 mod](docs/terminal.png)
 
 Desktop app，沒有 mod 與有 mod：
 
@@ -38,9 +31,9 @@ VS Code，沒有 mod 與有 mod：
 ![VS Code 沒有 mod](docs/vscode-before.png)
 ![VS Code 有 mod](docs/vscode-after.png)
 
-每張圖都是同一個資料夾的 session，送出同一句一個字的提示。各張圖的數值不同：各介面送出的系統提示不同，而「只有 mod」那張的回覆用了另一個模型。
+每張圖都是不同的 session，所以各張圖的數值不同。
 
-這些圖都有 effort 區段（`⚙ max T`）。現在它預設不顯示，見[已知差異](#已知差異)。
+Desktop app 和 VS Code 的圖有 effort 區段（`⚙ max T`）。現在它預設不顯示，見[已知差異](#已知差異)。
 
 ## 數值與指令一致
 

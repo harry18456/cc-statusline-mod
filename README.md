@@ -16,17 +16,10 @@ The mod comes from claude-code-statusline, a `statusLine` command written in Go.
 
 Each surface has its own switch: `show_in_terminal`, `show_in_desktop` and `show_in_vscode`. With `show_in_terminal` off, the terminal shows your command's rows alone. In the desktop app and VS Code, a click on the session name or on the Remote Control id copies it, and a toast says whether the copy worked.
 
-Terminal, without the mod: the command's rows. This is the top of the next picture: the mod leaves the command's rows as they are.
+Terminal, without and with the mod. Neither session has a `statusLine` command:
 
 ![Terminal without the mod](docs/terminal-before.png)
-
-Terminal, with the mod and the command, in one session: the command's rows, then the mod's. The values are the same; the time is one second apart.
-
-![Terminal with the mod and the command](docs/terminal-both.png)
-
-Terminal, with the mod and no `statusLine` command:
-
-![Terminal with the mod alone](docs/terminal.png)
+![Terminal with the mod](docs/terminal.png)
 
 Desktop app, without and with the mod:
 
@@ -38,9 +31,9 @@ VS Code, without and with the mod:
 ![VS Code without the mod](docs/vscode-before.png)
 ![VS Code with the mod](docs/vscode-after.png)
 
-Each picture is a session in the same folder, after the same one-word prompt. The values differ from picture to picture: each app sends its own system prompt, and the reply in the picture of the mod alone used another model.
+Each picture is a different session, so the values differ from picture to picture.
 
-The pictures show the effort section (`⚙ max T`). It is off by default now: see [Known differences](#known-differences).
+The desktop app and VS Code pictures show the effort section (`⚙ max T`). It is off by default now: see [Known differences](#known-differences).
 
 ## Same values as the command
 
